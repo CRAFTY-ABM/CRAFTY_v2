@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>net.sourceforge.jFuzzyLogic</groupId>
+    <artifactId>jFuzzyLogic</artifactId>
+    <version>3.3-20150409</version>
+    <packaging>jar</packaging>
+    <name>jFuzzyLogic</name>
+    <url>https://github.com/pcingola/jFuzzyLogic</url>
+    <licenses>
+        <license>
+            <name>GNU Lesser General Public License, version 3</name>
+            <url>https://www.gnu.org/licenses/lgpl-3.0.html</url>
+        </license>
+    </licenses>
+</project>

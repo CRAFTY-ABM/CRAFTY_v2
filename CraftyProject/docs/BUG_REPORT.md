@@ -6,7 +6,7 @@ Scope: `crafty-core`, `crafty-gui`, `crafty-institution`, and `crafty-plum`
 
 ## Executive summary
 
-The Maven reactor compiles and all 114 originally available tests pass. The original review identified seven items. BUG-01 and BUG-04 have since been corrected and verified, and BUG-02 is closed as intentional behavior because masks are designed to take priority over the minimum lifecycle. Four items remain open.
+The Maven reactor compiles and all 114 originally available tests pass. The original review identified seven items. BUG-01 and BUG-04 were corrected and verified, and BUG-02 was corrected on 2026-11-23 after the minimum-lifecycle rule was clarified. Four items remain open.
 
 ## Findings
 
@@ -31,12 +31,12 @@ The Maven reactor compiles and all 114 originally available tests pass. The orig
 ### BUG-02 — A mask bypasses the owner's minimum lifecycle constraint
 
 - **Severity:** High
-- **Status:** Closed as intended behavior on 2026-08-05
+- **Status:** Resolved on 2026-11-23
 - **Location:** `crafty-core/src/main/java/de/cesr/crafty/core/crafty/Competitiveness.java:145-159`
 - **Condition:** A cell has any non-null `maskType`, and its current owner has not reached `min_life_cycle`.
 - **Observed behavior:** The lifecycle check is in an `else if` attached to the mask check. Therefore every masked cell skips minimum-lifecycle enforcement, even when the mask has no restriction map or the relevant transition is simply allowed.
-- **Accepted behavior:** Masks intentionally have higher priority than the minimum lifecycle. No production change is required.
-- **Recommended test/documentation:** Add a test and configuration note explicitly showing that an allowed mask transition overrides `min_life_cycle`, so the precedence cannot be mistaken for a regression later.
+- **Resolution:** Ordinary competition and abandonment now respect `min_life_cycle` for masked and unmasked cells. Only the forced-mask ownership update can bypass it, and that update resets the new owner's counter to `0`.
+- **Verification:** `OwnerLifeCycleTest` and `LandMaskUpdaterTest` cover the 29/30-year boundary, ordinary transactions on masked land, and forced-mask counter resets.
 
 ### BUG-03 — Unmanaged takeovers count one ownership change twice
 
@@ -58,7 +58,7 @@ The Maven reactor compiles and all 114 originally available tests pass. The orig
 - **Condition:** A mask name contains one or more AFT labels but is not exactly equal to a single label (for example, descriptive mask names or overlapping short labels).
 - **Observed behavior:** `maskToOwner()` treats every AFT label contained anywhere in `maskType` as a match and repeatedly replaces the owner. `AFTsLoader.getAftHash()` is a `ConcurrentHashMap`, so the final non-exact match depends on unspecified iteration order. `cleanMaskType()` uses the same substring rule and may clear an owner that was not uniquely encoded by the mask.
 - **Impact:** Identical data can select the wrong forced owner; overlapping labels make the result ambiguous and potentially non-reproducible.
-- **Resolution:** `csv/LandUseControl-metadata.csv` now controls forced behavior and priority. Overlaps use the smallest priority number, with file order as the deterministic fallback. Forced candidates are derived from allowed target columns in the restriction matrix. Multiple candidates use the configured most-competitive probability or deterministic pseudo-random selection without neighbor filtering.
+- **Resolution:** YAML `mask` entries control forced behavior and priority; canonical discovery uses non-forced masks and alphabetical priority. Overlaps use the smallest priority number, with YAML order as the deterministic fallback. Forced candidates are derived from allowed target columns in the restriction matrix. Multiple candidates use the configured most-competitive probability or deterministic pseudo-random selection without neighbor filtering.
 - **Verification:** Focused metadata, forced-target, multi-target selection, reproducibility, and overlap-priority tests pass.
 
 ### BUG-05 — A zero fuzzy-institution time lag crashes at runtime

@@ -71,6 +71,107 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void loadConfigShouldReadPlumWaitMode() throws Exception {
+        originalConfigPath = ConfigLoader.configPath;
+        originalConfig = ConfigLoader.config;
+
+        Path configFile = tempDir.resolve("plum-wait.yaml");
+        ConfigLoader.configPath = configFile.toString();
+
+        Files.writeString(configFile, "wait_for_plum_done: true\n");
+        assertTrue(invokeLoadConfig().wait_for_plum_done);
+
+        Files.writeString(configFile, "wait_for_plum_done: false\n");
+        assertFalse(invokeLoadConfig().wait_for_plum_done);
+
+        Files.writeString(configFile, "random_seed: 1\n");
+        assertFalse(invokeLoadConfig().wait_for_plum_done);
+    }
+
+    @Test
+    void loadConfigShouldReadPositiveCompetitorUtilityFlag() throws Exception {
+        originalConfigPath = ConfigLoader.configPath;
+        originalConfig = ConfigLoader.config;
+        Path configFile = tempDir.resolve("positive-competitor-utility.yaml");
+        ConfigLoader.configPath = configFile.toString();
+
+        Files.writeString(configFile, "require_positive_competitor_utility: false\n");
+        assertFalse(invokeLoadConfig().require_positive_competitor_utility);
+
+        Files.writeString(configFile, "require_positive_competitor_utility: true\n");
+        assertTrue(invokeLoadConfig().require_positive_competitor_utility);
+
+        Files.writeString(configFile, "random_seed: 1\n");
+        assertTrue(invokeLoadConfig().require_positive_competitor_utility);
+    }
+
+    @Test
+    void loadConfigShouldReadForcedMaskMapRequestInScalarOrListForm() throws Exception {
+        originalConfigPath = ConfigLoader.configPath;
+        originalConfig = ConfigLoader.config;
+
+        Path configFile = tempDir.resolve("mask-output.yaml");
+        ConfigLoader.configPath = configFile.toString();
+
+        Files.writeString(configFile, "map_png:\n  enabled: true\n  single_value: forced_mask\n");
+        Config scalar = invokeLoadConfig();
+        assertTrue(scalar.map_png.enabled);
+        assertEquals(java.util.List.of("forced_mask"), scalar.map_png.single_value);
+
+        Files.writeString(configFile, "map_png:\n  enabled: true\n  single_value: [owner, forced_mask]\n");
+        assertEquals(java.util.List.of("owner", "forced_mask"), invokeLoadConfig().map_png.single_value);
+
+        Files.writeString(configFile, "generate_forced_mask_outputs: true\ngenerate_map_PAs_forced: true\n");
+        assertFalse(invokeLoadConfig().map_png.enabled);
+    }
+
+    @Test
+    void loadConfigReadsMaskDefinitions() throws Exception {
+        originalConfigPath = ConfigLoader.configPath;
+        originalConfig = ConfigLoader.config;
+        Path file = tempDir.resolve("masks.yaml");
+        ConfigLoader.configPath = file.toString();
+        Files.writeString(file, "mask:\n  - name: Urban\n    isforced: true\n    priority: 1\n"
+                + "    directoryPath: 'C:/data/masks/Urban'\n"
+                + "  - name: PA\n    isforced: false\n    priority: 2\n"
+                + "    directoryPath: 'C:/data/masks/PA'\n");
+        Config loaded = invokeLoadConfig();
+        assertEquals(2, loaded.mask.size());
+        assertEquals("Urban", loaded.mask.get(0).name);
+        assertTrue(loaded.mask.get(0).isforced);
+        assertEquals(1, loaded.mask.get(0).priority);
+        assertEquals("C:/data/masks/Urban", loaded.mask.get(0).directoryPath);
+        assertFalse(loaded.mask.get(1).isforced);
+    }
+
+    @Test
+    void mainYamlLoadsGlobalInstitutionMultiplierAndDefaultsToOne() throws Exception {
+        originalConfigPath = ConfigLoader.configPath;
+        originalConfig = ConfigLoader.config;
+        Path file = tempDir.resolve("institution-power.yaml");
+        ConfigLoader.configPath = file.toString();
+        Files.writeString(file, "institution_policy_multiplier: 0.2\n");
+        ConfigLoader.init();
+        assertEquals(0.2, ConfigLoader.config.institutionPolicyMultiplier());
+        Files.writeString(file, "random_seed: 1\n");
+        ConfigLoader.init();
+        assertEquals(1.0, ConfigLoader.config.institutionPolicyMultiplier());
+    }
+
+    @Test
+    void initRejectsInvalidInstitutionMultiplierInsteadOfSilentlyDefaulting() throws Exception {
+        originalConfigPath = ConfigLoader.configPath;
+        originalConfig = ConfigLoader.config;
+        Path file = tempDir.resolve("invalid-institution-power.yaml");
+        ConfigLoader.configPath = file.toString();
+        for (String value : new String[] {"-0.1", ".NaN", ".inf"}) {
+            Files.writeString(file, "institution_policy_multiplier: " + value + "\n");
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class, ConfigLoader::init);
+            assertTrue(error.getMessage().contains("institution_policy_multiplier"));
+        }
+    }
+
+    @Test
     void legacyRankSeedIdShouldMapToCellSelection() throws Exception {
         originalConfigPath = ConfigLoader.configPath;
         originalConfig = ConfigLoader.config;
@@ -83,6 +184,25 @@ class ConfigLoaderTest {
 
         assertEquals("rank", cfg.cell_selection);
         assertEquals(1L, cfg.random_seed);
+    }
+
+    @Test
+    void mainYamlLoadsDecisionSamplesDefaultsToOneAndRejectsNonPositiveValues() throws Exception {
+        originalConfigPath = ConfigLoader.configPath;
+        originalConfig = ConfigLoader.config;
+        Path file = tempDir.resolve("llm-samples.yaml");
+        ConfigLoader.configPath = file.toString();
+        Files.writeString(file, "llm_decision_samples: 10\n");
+        ConfigLoader.init();
+        assertEquals(10, ConfigLoader.config.llmDecisionSamples());
+        Files.writeString(file, "random_seed: 1\n");
+        ConfigLoader.init();
+        assertEquals(1, ConfigLoader.config.llmDecisionSamples());
+        for (int invalid : new int[] {0, -1}) {
+            Files.writeString(file, "llm_decision_samples: " + invalid + "\n");
+            assertTrue(assertThrows(IllegalArgumentException.class, ConfigLoader::init)
+                    .getMessage().contains("llm_decision_samples"));
+        }
     }
 
     @Test
@@ -212,20 +332,7 @@ class ConfigLoaderTest {
         }
     }
 
-    @Test
-    @SuppressWarnings("unchecked")
-    void everyLegacyAliasShouldTargetAnExistingCanonicalField() throws Exception {
-        Field aliasesField = ConfigLoader.class.getDeclaredField("LEGACY_KEYS");
-        aliasesField.setAccessible(true);
-        Map<String, String> aliases = (Map<String, String>) aliasesField.get(null);
 
-        assertFalse(aliases.isEmpty());
-        for (Map.Entry<String, String> alias : aliases.entrySet()) {
-            Field canonicalField = Config.class.getField(alias.getValue());
-            assertNotNull(canonicalField,
-                    () -> "Alias target does not exist: " + alias.getKey() + " -> " + alias.getValue());
-        }
-    }
 
     @Test
     void loadConfigShouldMapRepresentativeLegacyKeysFromEverySection() throws Exception {

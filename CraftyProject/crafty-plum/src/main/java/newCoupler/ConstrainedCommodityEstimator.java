@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.HashMap;
 
@@ -15,7 +16,8 @@ import java.util.HashMap;
  *
  * where:
  *   - M is service -> commodity matrix
- *   - y is observed service supply
+ *   - y is anchored PLUM-equivalent service production (ordinary zero means no
+ *     service evidence; a zero caused by a CRAFTY deviation is observed)
  *   - x is commodity supply to estimate
  *
  * No external libraries required.
@@ -37,13 +39,27 @@ public final class ConstrainedCommodityEstimator {
             double beta,
             int maxIter,
             double tol) {
+		return solveCountry(serviceToCommodity, observedServices, priorCommodity, baselineCommodity,
+				Set.of(), alpha, beta, maxIter, tol);
+	}
+
+    public static Map<String, Double> solveCountry(
+            Map<String, Map<String, Double>> serviceToCommodity,
+            Map<String, Double> observedServices,
+            Map<String, Double> priorCommodity,
+            Map<String, Double> baselineCommodity,
+            Set<String> observedZeroServices,
+            double alpha,
+            double beta,
+            int maxIter,
+            double tol) {
 
         Map<String, Double> prior = priorCommodity == null ? Collections.emptyMap() : priorCommodity;
         Map<String, Double> baseline = baselineCommodity == null ? Collections.emptyMap() : baselineCommodity;
         Map<String, Double> yMap = observedServices == null ? Collections.emptyMap() : observedServices;
         Map<String, Map<String, Double>> MMap = serviceToCommodity == null ? Collections.emptyMap() : serviceToCommodity;
 
-        List<String> serviceKeys = collectServiceKeys(MMap, yMap);
+        List<String> serviceKeys = collectObservedServiceKeys(MMap, yMap, observedZeroServices);
         List<String> commodityKeys = collectCommodityKeys(MMap, prior, baseline);
 
         Map<String, Double> out = new HashMap<>();
@@ -147,16 +163,24 @@ public final class ConstrainedCommodityEstimator {
         return out;
     }
 
-    private static List<String> collectServiceKeys(
+    private static List<String> collectObservedServiceKeys(
             Map<String, Map<String, Double>> M,
-            Map<String, Double> y) {
+            Map<String, Double> y,
+            Set<String> observedZeroServices) {
 
         TreeSet<String> keys = new TreeSet<>();
-        if (M != null) {
-            keys.addAll(M.keySet());
-        }
         if (y != null) {
-            keys.addAll(y.keySet());
+            y.forEach((service, supply) -> {
+                if (supply == null || !Double.isFinite(supply) || supply < 0) {
+                    throw new IllegalArgumentException("Invalid scaled CRAFTY supply for " + service + ": " + supply);
+                }
+                if (supply > 0 || observedZeroServices.contains(service)) {
+                    if (M == null || !M.containsKey(service)) {
+                        throw new IllegalArgumentException("No como mapping for positive CRAFTY service " + service);
+                    }
+                    keys.add(service);
+                }
+            });
         }
         return new ArrayList<>(keys);
     }

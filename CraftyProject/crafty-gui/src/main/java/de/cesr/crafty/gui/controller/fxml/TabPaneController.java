@@ -1,5 +1,6 @@
 package de.cesr.crafty.gui.controller.fxml;
 
+import java.io.IOException;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,15 +18,17 @@ import de.cesr.crafty.gui.canvasFx.MapStatisticsPane;
 import de.cesr.crafty.gui.institutes.Institutes_Set;
 import de.cesr.crafty.gui.institutes.GuiInstitutionBootstrap;
 import de.cesr.crafty.gui.institutes.Targets_Set;
-import de.cesr.crafty.gui.utils.analysis.RecentProjects;
+import de.cesr.crafty.gui.main.FxMain;
 import de.cesr.crafty.gui.utils.graphical.ColorsTools;
 import de.cesr.crafty.gui.utils.graphical.LineChartTools;
 import de.cesr.crafty.gui.utils.graphical.NewWindow;
 import de.cesr.crafty.core.utils.general.Utils;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
+import javafx.fxml.FXMLLoader;
 import javafx.application.Platform;
 import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TabPane;
 import javafx.scene.layout.HBox;
@@ -44,8 +47,6 @@ import javafx.scene.control.ToggleButton;
 public class TabPaneController {
 
 	@FXML
-	private HBox topLevelBox;
-	@FXML
 	private ChoiceBox<String> scenarioschoice;
 //	@FXML
 //	private ChoiceBox<String> yearchoice;
@@ -61,6 +62,18 @@ public class TabPaneController {
 	private ToggleButton mapToggle;
 	@FXML
 	private Tab dataPane;
+	@FXML
+	private Tab institutionsTab;
+	@FXML
+	private TabPane runnerSubTabs;
+	@FXML
+	private Tab targetsTab;
+	@FXML
+	private Tab policiesTab;
+	@FXML
+	private ModelRunnerDashboardController modelRunnerDashboardController;
+	@FXML
+	private RunCofigController runConfigController;
 //	@FXML
 //	CheckBox regionalBox;
 //	@FXML
@@ -68,6 +81,7 @@ public class TabPaneController {
 // public static CellsLoader cellsLoader = new CellsLoader();
 
 	private boolean isNotInitialsation = false;
+	private boolean simulationRunning;
 	private boolean mapDetached;
 	private double mapDividerPosition = 0.52;
 	private SplitPane mapDetailsSplit;
@@ -85,6 +99,40 @@ public class TabPaneController {
 
 	public TabPane getTabpane() {
 		return tabpane;
+	}
+
+	boolean confirmPendingConfigurationBeforeRun() {
+		return runConfigController == null || runConfigController.confirmPendingChangesBeforeRun();
+	}
+
+	boolean isSimulationRunning() {
+		return simulationRunning;
+	}
+
+	void setSimulationRunning(boolean running) {
+		simulationRunning = running;
+		scenarioschoice.setDisable(running);
+	}
+
+	void setWorkspaceBusy(boolean busy) {
+		workspaceSplit.setDisable(busy);
+	}
+
+	void runSimulation() {
+		modelRunnerDashboardController.run();
+	}
+
+	void reloadAfterPathChange() throws IOException {
+		reloadWorkspace();
+		getInstance().runConfigController.showPathReloadedStatus();
+	}
+
+	private void reloadWorkspace() throws IOException {
+		ProjectLoader.refreshMetadata();
+		MainHeadless.runner = new ModelRunner();
+		MainHeadless.runner.start();
+		Parent workspace = FXMLLoader.load(getClass().getResource("/fxmlControllers/TabPaneFXML.fxml"));
+		FxMain.anchor.setCenter(workspace);
 	}
 
 	public void initialize() {
@@ -111,7 +159,6 @@ public class TabPaneController {
 			});
 		}
 
-		RecentProjects.writePathRecentProject("RecentProject.txt", "\n" + ProjectLoader.getProjectPath());
 		scenarioschoice.getItems().addAll(ProjectLoader.getScenariosList());
 		scenarioschoice.setValue(ProjectLoader.getScenario());
 		ArrayList<String> listYears = new ArrayList<>();
@@ -127,9 +174,16 @@ public class TabPaneController {
 		MenuBarController.getInstance().getDataAnalysis().setDisable(false);
 		
 		GuiInstitutionBootstrap.initialize();
-		Targets_Set.updateTargetsComparisonData();
-		InstitutionDashboardController.refreshAll();
-		TargetsPlotController.refreshAll();
+		boolean hasInstitutions = !Institutes_Set.getInstitutes().isEmpty();
+		modelRunnerDashboardController.setInstitutionsAvailable(hasInstitutions);
+		if (hasInstitutions) {
+			Targets_Set.updateTargetsComparisonData();
+			InstitutionDashboardController.refreshAll();
+			TargetsPlotController.refreshAll();
+		} else {
+			tabpane.getTabs().remove(institutionsTab);
+			runnerSubTabs.getTabs().removeAll(targetsTab, policiesTab);
+		}
 //		regionalBox.setDisable(true);
 	}
 
@@ -244,14 +298,17 @@ public class TabPaneController {
 
 	@FXML
 	public void scenarioschoice() {
-		if (isNotInitialsation) {
+		if (isNotInitialsation && !simulationRunning) {
 			System.out.println("@@@ Changing scenario to: " + scenarioschoice.getValue());
+			String previousScenario = ProjectLoader.getScenario();
 			ConfigLoader.config.scenario = scenarioschoice.getValue();
 			ProjectLoader.setScenario(ConfigLoader.config.scenario);
-			Targets_Set.updateTargetsComparisonData();
-			MainHeadless.runner.start();
-			InstitutionDashboardController.refreshAll();
-			TargetsPlotController.refreshAll();
+			runConfigController.selectScenarioPaths(previousScenario);
+			try {
+				reloadWorkspace();
+			} catch (IOException e) {
+				throw new IllegalStateException("Cannot reload scenario " + ConfigLoader.config.scenario, e);
+			}
 
 //			LineChart<Number, Number> chart = ServicesController.getInstance().getDemandsChart();
 //			new LineChartTools().lineChart((Pane) chart.getParent(), chart,

@@ -170,6 +170,7 @@ public class MenuBarController {
 	}
 
 	private void openProject() {
+		if (!canChangeProject()) return;
 		File selectedDirectory;
 		String userDocumentsPath = System.getProperty("user.home") + File.separator + "Documents";
 		File documentsDir = new File(userDocumentsPath);
@@ -262,6 +263,7 @@ public class MenuBarController {
 		for (Path p : paths) {
 			MenuItem item = new MenuItem(p.toString());
 			item.setOnAction(_ -> {
+				if (!canChangeProject()) return;
 				ConfigLoader.init();
 				ConfigLoader.config.project_path = p.toString();
 				ProjectLoader.pathInitialisation(Paths.get(ConfigLoader.config.project_path));
@@ -280,6 +282,14 @@ public class MenuBarController {
 
 		recent.getItems().add(new SeparatorMenuItem());
 		recent.getItems().add(clear);
+	}
+
+	private boolean canChangeProject() {
+		TabPaneController tabs = TabPaneController.getInstance();
+		if (tabs == null || !tabs.isSimulationRunning()) return true;
+		new Alert(Alert.AlertType.INFORMATION,
+				"Stop or finish the simulation before opening another project.").showAndWait();
+		return false;
 	}
 
 }

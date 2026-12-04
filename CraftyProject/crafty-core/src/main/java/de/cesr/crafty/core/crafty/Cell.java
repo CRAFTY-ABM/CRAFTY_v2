@@ -88,7 +88,7 @@ public class Cell extends AbstractCell {
 	void giveUp(RegionalModelRunner r, ConcurrentHashMap<String, Double> distributionMean) {
 
 		Aft owner = getOwner();
-		if (owner == null || !owner.isInteract()) {
+		if (owner == null || !owner.isInteract() || isProtectedByMinLifeCycle()) {
 			return;
 		}
 
@@ -128,6 +128,11 @@ public class Cell extends AbstractCell {
 			Tracker.sankeydata.get("Abandoned").get(Timestep.getCurrentYear()).merge(oldOwner, 1, Integer::sum);
 //			RegionalModelRunner.tmp.getAndIncrement();
 		}
+	}
+
+	public boolean isProtectedByMinLifeCycle() {
+		Aft owner = getOwner();
+		return owner != null && getOwnerLifeCounter() < owner.getMin_life_cycle();
 	}
 
 }

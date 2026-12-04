@@ -16,9 +16,11 @@ public record PolicyDefinition(String id, String name, List<CraftyElementRef> ef
 		if (effects.isEmpty()) {
 			throw new IllegalArgumentException("Policy must contain at least one effect");
 		}
-		if (effects.stream().anyMatch(effect -> effect.type() == EffectType.EXTERNAL)) {
+		if (effects.stream().anyMatch(effect -> effect.type() == EffectType.EXTERNAL
+				|| effect.type() == EffectType.SERVICE_GAP)) {
 			throw new IllegalArgumentException(
-					"Policy effects must be cell-level; EXTERNAL is only valid for target observations");
+					"Policy effects must be cell-level; EXTERNAL is only valid for target observations; "
+							+ "SERVICE_GAP is only valid for target observations");
 		}
 
 	}

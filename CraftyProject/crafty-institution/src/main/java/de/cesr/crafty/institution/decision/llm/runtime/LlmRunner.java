@@ -10,10 +10,11 @@ public final class LlmRunner {
 
 	public static void run(InstitutionConfiguration configuration) {
 		External_variables_Manager_manager.Initializer();
-		LlmConnector llm = new LlmConnector();
-		llm.setup(configuration);
-		for (int year = Timestep.getStartYear(); year <= Timestep.getEndtYear(); year++) {
-			llm.step();
+		try (LlmConnector llm = new LlmConnector()) {
+			llm.setup(configuration);
+			for (int year = Timestep.getStartYear(); year <= Timestep.getEndtYear(); year++) {
+				llm.step();
+			}
 		}
 		ModelRunner.exportChartsPlots();
 	}

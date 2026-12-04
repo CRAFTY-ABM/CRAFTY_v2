@@ -12,6 +12,7 @@ import de.cesr.crafty.core.cli.ConfigLoader;
 public class KitLlmClient implements LlmClient {
 
 	private static final String DEFAULT_BASE_URL = "https://ki-toolbox.scc.kit.edu/api/v1";
+	private static final String LITELLM_BASE_URL = "https://litellm.scc.kit.edu";
 
 	private final HttpClient httpClient;
 	private final String apiKey;
@@ -19,13 +20,21 @@ public class KitLlmClient implements LlmClient {
 	private final String baseUrl;
 
 	public KitLlmClient() {
+		this(DEFAULT_BASE_URL);
+	}
+
+	public static KitLlmClient forLiteLlm() {
+		return new KitLlmClient(LITELLM_BASE_URL);
+	}
+
+	private KitLlmClient(String defaultBaseUrl) {
 		if (ConfigLoader.config == null) {
 			throw new IllegalStateException("ConfigLoader.config is null. Cannot create KIT LLM client.");
 		}
 
 		this.apiKey = ConfigLoader.config.llm_api_key;
 		this.modelName = ConfigLoader.config.llm_model_name;
-		this.baseUrl = removeTrailingSlash(readBaseUrlOrDefault());
+		this.baseUrl = removeTrailingSlash(readBaseUrlOrDefault(defaultBaseUrl));
 		this.httpClient = HttpClient.newHttpClient();
 
 		if (apiKey == null || apiKey.isBlank()) {
@@ -49,7 +58,7 @@ public class KitLlmClient implements LlmClient {
 					      "content": "%s"
 					    }
 					  ],
-					  "temperature": 0.2
+					  "temperature": 0.0
 					}
 					""".formatted(escapeJson(modelName), escapeJson(prompt));
 
@@ -81,7 +90,7 @@ public class KitLlmClient implements LlmClient {
 		}
 	}
 
-	private static String readBaseUrlOrDefault() {
+	private static String readBaseUrlOrDefault(String defaultBaseUrl) {
 
 		try {
 			Object value = ConfigLoader.config.getClass()
@@ -95,7 +104,7 @@ public class KitLlmClient implements LlmClient {
 			// Config has no LLM_base_url field, so use default.
 		}
 
-		return DEFAULT_BASE_URL;
+		return defaultBaseUrl;
 	}
 
 	private static String removeTrailingSlash(String s) {

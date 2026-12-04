@@ -158,7 +158,7 @@ Updaters are often toggled or parameterised via config.
 ```yaml
 capitals_directory: ""
 capital_degradation_directory: ""
-land_control_directories: []
+mask: []
 ```
 
 ### 4.2 Seeding

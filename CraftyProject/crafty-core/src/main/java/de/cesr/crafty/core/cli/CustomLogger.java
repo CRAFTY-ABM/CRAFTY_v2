@@ -76,6 +76,12 @@ public class CustomLogger {
 		}
 	}
 
+	/** Log a fatal startup error and let the caller stop the run with an exception. */
+	public IllegalStateException fatalException(String message) {
+		logger.fatal(message);
+		return new IllegalStateException(message);
+	}
+
 	public void fatal(String message, Throwable throwable) {
 		logger.fatal(message, throwable);
 		LogManager.shutdown();

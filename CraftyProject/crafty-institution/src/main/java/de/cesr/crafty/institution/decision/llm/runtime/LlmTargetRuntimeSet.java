@@ -59,10 +59,14 @@ public final class LlmTargetRuntimeSet {
 	Map<String, List<Double>> listner = new LinkedHashMap<>();
 	Map<String, Map<String, List<Double>>> listnerSeparetTargets = new LinkedHashMap<>();
 
-	private void writeOutput() {
+	void writeOutput() {
+		// Runtime instances belong to institutions/scopes, but these files contain
+		// global observations. Export each target name only once per model year.
+		Map<String, LlmTargetState> globalTargets = new java.util.TreeMap<>();
+		targets.values().forEach(target -> globalTargets.putIfAbsent(target.getName(), target));
 		int year = Timestep.getCurrentYear() - 1;
 		listner.computeIfAbsent("Year", key -> new ArrayList<>()).add((double) year);
-		targets.values().forEach(target -> {
+		globalTargets.values().forEach(target -> {
 			listner.computeIfAbsent(target.getName(), key -> new ArrayList<>()).add(target.getAnnualValue());
 
 			listnerSeparetTargets.putIfAbsent(target.getName(), new LinkedHashMap<>());
@@ -87,7 +91,7 @@ public final class LlmTargetRuntimeSet {
 
 		String dir = PathTools.makeDirectory(ConfigLoader.config.output_folder_name + File.separator + "LLM_outputs");
 		CsvTools.writeCSVfile(listner, Paths.get(dir + File.separator + "targets.csv"));
-		targets.values().forEach(target -> {
+		globalTargets.values().forEach(target -> {
 			CsvTools.writeCSVfile(listnerSeparetTargets.get(target.getName()),
 					Paths.get(dir + File.separator + target.getName() + ".csv"));
 		});

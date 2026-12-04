@@ -20,6 +20,7 @@ import de.cesr.crafty.institution.model.PolicyDefinition;
 import de.cesr.crafty.institution.model.SpatialScope;
 import de.cesr.crafty.institution.model.TargetDefinition;
 import de.cesr.crafty.institution.model.TargetReference;
+import de.cesr.crafty.institution.communication.CommunicationConfigLoader;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,7 +63,9 @@ public final class CanonicalInstitutionYamlLoader {
 		if (!errors.isEmpty()) {
 			throw new ConfigurationException(errors);
 		}
-		return new InstitutionConfiguration(1, targets, institutions);
+		return new InstitutionConfiguration(1, targets, institutions,
+				CommunicationConfigLoader.load(institutionsFile.toAbsolutePath().normalize().getParent()
+						.resolve("communication.yaml"), institutions.keySet()));
 	}
 
 	private static Map<?, ?> readRoot(Path file, List<String> errors) throws IOException {
@@ -116,18 +119,26 @@ public final class CanonicalInstitutionYamlLoader {
 			String name = requiredString(map.get("name"), path + ".name", errors);
 			String id = optionalString(map.get("id"), name);
 			String description = optionalString(map.get("description"), "");
+			double strength = map.containsKey("strength")
+					? number(map.get("strength"), path + ".strength", errors, Double.NaN) : 1.0;
 			ActivationSchedule schedule = parseSchedule(map.get("schedule"), path + ".schedule", errors);
 			SpatialScope scope = parseScope(map.get("scope"), path + ".scope", errors);
-			BudgetDefinition budget = parseBudget(map.get("budget"), path + ".budget", errors);
 			List<TargetReference> targets = parseTargetReferences(map.get("targets"), path + ".targets",
 					availableTargets, errors);
 			Map<String, PolicyDefinition> policies = parsePolicies(map.get("policies"), path + ".policies", errors);
 			DecisionEngineDefinition engine = parseEngine(map.get("decision_engine"), path + ".decision_engine", baseDir,
 					targets, policies, errors);
 
+			// LLM budgets are prompt instructions, not numeric spending limits.
+			// Retain validation of explicit budgets for compatibility with existing YAML.
+			BudgetDefinition budget = !map.containsKey("budget") && engine != null
+					&& engine.type() == DecisionEngineType.LLM
+							? new BudgetDefinition(0)
+							: parseBudget(map.get("budget"), path + ".budget", errors);
+
 			InstitutionDefinition institution = construct(path, errors,
 					() -> new InstitutionDefinition(id, name, description, schedule, scope, budget, targets, policies,
-							engine));
+							engine, strength));
 			if (institution != null) {
 				putUnique(institutions, institution.id(), institution, path + ".id", errors);
 			}
@@ -482,7 +493,8 @@ public final class CanonicalInstitutionYamlLoader {
 
 	private static <E extends Enum<E>> E enumValue(Object value, Class<E> type, String path, List<String> errors) {
 		if (value != null) {
-			String canonical = value.toString().trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+			String canonical = value.toString().trim().replaceAll("([a-z0-9])([A-Z])", "$1_$2")
+					.toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
 			try {
 				return Enum.valueOf(type, canonical);
 			} catch (IllegalArgumentException ignored) {

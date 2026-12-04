@@ -28,25 +28,28 @@ A mask is not just a map layer—it is a combination of:
 
 ---
 
-## Mask metadata (required)
+## Mask configuration
 
-Masks are enabled only when the project contains `csv/LandUseControl-metadata.csv`. If this file is missing or invalid, CRAFTY logs a warning and disables all masks. A discovered or YAML-configured mask that has no metadata row is ignored.
+Define masks directly in YAML. Each `directoryPath` points to the directory containing the mask CSVs and restriction CSVs:
 
-```csv
-name,isForced,Priority
-Urban,TRUE,1
-Water,TRUE,2
-pa-not-strict,FALSE,3
-pa-strict,FALSE,4
+```yaml
+mask:
+  - name: Urban
+    isforced: true
+    priority: 1
+    directoryPath: '/data/Urban/ssp126'
+  - name: ProtectedAreas
+    isforced: false
+    priority: 2
+    directoryPath: '/data/ProtectedAreas/default'
 ```
 
-- `name` matches the folder directly below `worlds/LandUseControl`.
-- `isForced` accepts `true`/`false`, `1`/`0`, or `yes`/`no` (case-insensitive).
-- Smaller `Priority` values win when masks overlap.
-- If `Priority` is empty or invalid, its 1-based row order is used.
-- Forced behavior is not inferred from mask or AFT names. Allowed target AFTs come from the restriction matrix columns containing an allowed (`1`) transition. With one target, ownership is assigned directly. With multiple targets, CRAFTY uses `most_competitive_aft_probability` to choose between the most competitive allowed AFT and a deterministic pseudo-random allowed AFT. Neighbor filtering is intentionally skipped for forced masks.
+`name`, `priority`, and `directoryPath` are required. `isforced` defaults to `false`. Smaller priority values win overlaps; equal priorities use YAML list order. The directory can have any name and mask filenames do not need a scenario label. Relative paths are resolved against `project_path`. If a YAML-configured directory does not exist, CRAFTY logs a fatal error and stops the run. An explicit `mask: []` disables masks.
 
-YAML-configured paths and automatic discovery use the same indexing logic. A configured path may point at either the mask folder or its scenario folder.
+When `mask` is omitted, CRAFTY scans `worlds/LandUseControl/<mask name>/` (or `world/LandUseControl/`). If no `LandUseControl` directory exists, CRAFTY logs a warning and continues without masks. For each mask it selects `<scenario>/` if present, otherwise `default/`. All mask and restriction CSVs must be inside that selected directory. Automatically discovered masks have `isforced: true` and alphabetical priority. Use YAML to change forced behavior or priority.
+
+Forced behavior is not inferred from mask or AFT names. A forced mask leaves a cell's current owner in place when its diagonal restriction entry (`owner` → `owner`) is `1`. Otherwise, it chooses a replacement from targets marked `1` in that owner's row whose own diagonal entry is also `1`. An unowned cell can choose from targets with a diagonal `1`. With one eligible target, ownership is assigned directly. With multiple eligible targets, CRAFTY uses `most_competitive_aft_probability` to choose between the most competitive eligible AFT and a deterministic pseudo-random eligible AFT. Neighbor filtering and `participating_cell_fraction` do not limit this forced pass. If no eligible target exists, the cell keeps its owner and CRAFTY logs a warning.
+
 
 ---
 
@@ -123,15 +126,33 @@ A common pattern is:
 
 ## 4) Multiple masks and priority
 
-CRAFTY supports multiple land-use control directories:
+CRAFTY supports multiple named masks:
 
 ```yaml
-land_control_directories:
-  - "/path/to/LandUseControl/UrbanMask/ssp126"
-  - "/path/to/LandUseControl/ProtectedAreas/all"
+mask:
+  - name: UrbanMask
+    isforced: true
+    priority: 1
+    directoryPath: "/path/to/LandUseControl/UrbanMask/ssp126"
+  - name: ProtectedAreas
+    isforced: false
+    priority: 2
+    directoryPath: "/path/to/LandUseControl/ProtectedAreas/default"
 ```
 
-When multiple masks apply to the same cell and year, the metadata entry with the smallest `Priority` wins. Equal priorities are resolved by metadata file order and then mask name. The result is deterministic and independent of map iteration or YAML directory order.
+When multiple masks apply to the same cell and year, the smallest `priority` wins. Equal priorities follow YAML list order, then mask name.
+
+### Checking the applied masks on maps
+
+Set `generate_output_files: true`, then request the map with:
+
+```yaml
+map_png:
+  enabled: true
+  single_value: forced_mask
+```
+
+For each selected map year, CRAFTY writes one `MapsPlots/masks/all_masks/all_masks_<year>.png`. Each configured or discovered mask has its own color and a legend entry; gray cells have no applied mask. Overlapping cells show the mask that wins by priority. This includes masks with `isforced: false` and cells whose AFT owner did not change. `single_value: [owner, forced_mask]` also works when requesting multiple maps.
 
 ---
 
@@ -212,9 +233,11 @@ Masks therefore influence:
 ## 9) Config keys related to masks (quick reference)
 
 ```yaml
-land_control_directories:
-  - "/path/to/LandUseControl/UrbanMask/ssp126"
-  - "/path/to/LandUseControl/ProtectedAreas/all"
+mask:
+  - name: UrbanMask
+    isforced: true
+    priority: 1
+    directoryPath: "/path/to/LandUseControl/UrbanMask/ssp126"
 ```
 ---
 
@@ -222,7 +245,7 @@ land_control_directories:
 
 ### 10.1 “Mask has no effect”
 **Causes**
-- mask directory not included in `land_control_directories`
+- configured directory or automatic scenario/default folder is missing
 - Year column name does not match expected format (`Year_2020`)
 - values are not interpreted as active (`1` missing)
 - X/Y coordinates mismatch (different grid/resolution)

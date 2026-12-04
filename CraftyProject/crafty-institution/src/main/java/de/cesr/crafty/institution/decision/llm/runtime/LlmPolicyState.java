@@ -14,28 +14,35 @@ public final class LlmPolicyState {
 	private static final CustomLogger LOGGER = new CustomLogger(LlmPolicyState.class);
 	private final String name;
 	private double value;
-	private double sensitivity = 1;
 	private final List<CraftyElementRef> effects;
 	private final ParadigmRuntime paradigm;
 	private final SpatialScope scope;
+	private final double institutionStrength;
 	private double accumulatedValue;
 	private final List<Double> decisionHistory = new ArrayList<>();
 	private final List<Double> effectiveHistory = new ArrayList<>();
 	private final PolicyEffectApplier effectApplier;
 
 	public LlmPolicyState(String name, ParadigmRuntime paradigm) {
-		this(name, List.of(), paradigm, new SpatialScope(SpatialScope.Type.PARADIGM, paradigm.getName()));
+		this(name, List.of(), paradigm, new SpatialScope(SpatialScope.Type.PARADIGM, paradigm.getName()), 1.0);
 	}
 
 	public LlmPolicyState(PolicyDefinition definition, ParadigmRuntime paradigm, SpatialScope scope) {
-		this(definition.id(), definition.effects(), paradigm, scope);
+		this(definition, paradigm, scope, 1.0);
 	}
 
-	private LlmPolicyState(String name, List<CraftyElementRef> effects, ParadigmRuntime paradigm, SpatialScope scope) {
+	public LlmPolicyState(PolicyDefinition definition, ParadigmRuntime paradigm, SpatialScope scope,
+			double institutionStrength) {
+		this(definition.id(), definition.effects(), paradigm, scope, institutionStrength);
+	}
+
+	private LlmPolicyState(String name, List<CraftyElementRef> effects, ParadigmRuntime paradigm, SpatialScope scope,
+			double institutionStrength) {
 		this.name = name;
 		this.effects = List.copyOf(effects);
 		this.paradigm = paradigm;
 		this.scope = java.util.Objects.requireNonNull(scope, "scope");
+		this.institutionStrength = institutionStrength;
 		this.effectApplier = new PolicyEffectApplier(ignoredScope -> paradigm.getCells());
 	}
 
@@ -45,7 +52,7 @@ public final class LlmPolicyState {
 
 	private void applyPolicy() {
 		effects.forEach(effect -> LOGGER.trace(effect.type() + " .. " + effect.name() + " = " + effect.weight()));
-		effectApplier.apply(effects, cell -> sensitivity * findPolicyValue(cell), scope);
+		effectApplier.apply(effects, this::findPolicyValue, scope, institutionStrength);
 	}
 
 	private double findPolicyValue(Cell c) {

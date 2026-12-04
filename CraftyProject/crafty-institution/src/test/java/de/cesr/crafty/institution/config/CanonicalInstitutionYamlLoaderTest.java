@@ -54,12 +54,14 @@ class CanonicalInstitutionYamlLoaderTest {
 				schema_version: 1
 				targets:
 				  - {id: output, name: Output, type: Service, crafty_elements: {food: 1}}
+				  - {id: market, name: Market, type: ServiceGap, crafty_elements: {food: 2, wood: 1}}
 				""");
 		Files.writeString(institutions, """
 				schema_version: 1
 				institutions:
 				  - id: operator
 				    name: Operator
+				    strength: 0.4
 				    schedule: {start_year: 2020, end_year: 2030, interval_years: 1}
 				    scope: {type: all_cells}
 				    budget: {amount: 100}
@@ -80,6 +82,8 @@ class CanonicalInstitutionYamlLoaderTest {
 				configuration.institutions().get("operator").decisionEngine().type());
 		assertNull(configuration.institutions().get("operator").decisionEngine().fuzzy());
 		assertNull(configuration.institutions().get("operator").decisionEngine().llm());
+		assertEquals(0.4, configuration.institutions().get("operator").strength());
+		assertEquals(EffectType.SERVICE_GAP, configuration.targets().get("market").observations().get(0).type());
 
 	}
 
@@ -97,6 +101,7 @@ class CanonicalInstitutionYamlLoaderTest {
 		assertEquals(new CraftyElementRef(EffectType.EXTERNAL, "msa", 1.0), biodiversity.observations().get(0));
 
 		InstitutionDefinition fuzzy = configuration.institutions().get("environment_policy");
+		assertEquals(1.0, fuzzy.strength());
 		assertEquals(DecisionEngineType.FUZZY, fuzzy.decisionEngine().type());
 		assertEquals(SpatialScope.Type.ALL_CELLS, fuzzy.scope().type());
 		assertEquals(1.4, fuzzy.decisionEngine().fuzzy().targets().get("biodiversity_supply").desiredValue());
@@ -233,6 +238,66 @@ class CanonicalInstitutionYamlLoaderTest {
 				() -> CanonicalInstitutionYamlLoader.load(targets, institutions));
 
 		assertTrue(error.getMessage().contains("EXTERNAL is only valid for target observations"));
+	}
+
+	@Test
+	void loadsLlmWithoutBudgetAndKeepsExplicitBudgetsCompatible(@TempDir Path directory) throws Exception {
+		Path institutions = copyCanonicalFixture(directory);
+		String yaml = Files.readString(institutions);
+		for (String budget : new String[] {"", "    budget: {amount: 0}\n", "    budget: {amount: 5000}\n"}) {
+			Files.writeString(institutions, yaml.replace("    budget: {amount: 5000}\n", budget));
+			var configuration = CanonicalInstitutionYamlLoader.load(directory.resolve("targets.yaml"), institutions);
+			var llm = configuration.institutions().get("food_policy_llm");
+			assertEquals(DecisionEngineType.LLM, llm.decisionEngine().type());
+			assertEquals(budget.contains("5000") ? 5000 : 0, llm.budget().amount());
+			assertEquals(10000, configuration.institutions().get("environment_policy").budget().amount());
+		}
+	}
+
+	@Test
+	void rejectsMalformedExplicitLlmBudgets(@TempDir Path directory) throws Exception {
+		Path institutions = copyCanonicalFixture(directory);
+		String yaml = Files.readString(institutions);
+		for (String budget : new String[] {"null", "{}", "{amount: -1}", "{amount: invalid}"}) {
+			Files.writeString(institutions, yaml.replace("budget: {amount: 5000}", "budget: " + budget));
+			ConfigurationException error = assertThrows(ConfigurationException.class,
+					() -> CanonicalInstitutionYamlLoader.load(directory.resolve("targets.yaml"), institutions));
+			assertTrue(error.getMessage().contains("budget"), error.getMessage());
+		}
+	}
+
+	@Test
+	void rejectsNegativeOrNonFiniteInstitutionStrength(@TempDir Path directory) throws Exception {
+		Path institutions = copyCanonicalFixture(directory);
+		String yaml = Files.readString(institutions);
+		for (String strength : new String[] {"-0.1", ".nan", ".inf", "invalid"}) {
+			Files.writeString(institutions, yaml.replace("    budget: {amount: 10000}",
+					"    strength: " + strength + "\n    budget: {amount: 10000}"));
+			ConfigurationException error = assertThrows(ConfigurationException.class,
+					() -> CanonicalInstitutionYamlLoader.load(directory.resolve("targets.yaml"), institutions));
+			assertTrue(error.getMessage().contains("strength"), error.getMessage());
+		}
+	}
+
+	@Test
+	void stillRequiresFuzzyAndManualBudgets(@TempDir Path directory) throws Exception {
+		Path institutions = copyCanonicalFixture(directory);
+		String yaml = Files.readString(institutions).replace("    budget: {amount: 10000}\n", "");
+		for (String engine : new String[] {"fuzzy", "manual"}) {
+			Files.writeString(institutions, yaml.replace("type: fuzzy", "type: " + engine));
+			ConfigurationException error = assertThrows(ConfigurationException.class,
+					() -> CanonicalInstitutionYamlLoader.load(directory.resolve("targets.yaml"), institutions));
+			assertTrue(error.getMessage().contains("institutions.institutions[0].budget"), error.getMessage());
+		}
+	}
+
+	private static Path copyCanonicalFixture(Path directory) throws Exception {
+		for (String file : new String[] {"targets.yaml", "institutions.yaml", "rules.fcl", "food_prompt.yaml"}) {
+			Files.copy(resourcePath("canonical/" + file), directory.resolve(file));
+		}
+		Path institutions = directory.resolve("institutions.yaml");
+		Files.writeString(institutions, Files.readString(institutions).replace("\r\n", "\n"));
+		return institutions;
 	}
 
 	private static InstitutionConfiguration loadCanonicalFixture() throws Exception {

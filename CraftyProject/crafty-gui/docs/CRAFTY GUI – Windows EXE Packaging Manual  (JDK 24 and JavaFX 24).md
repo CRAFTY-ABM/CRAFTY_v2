@@ -23,8 +23,13 @@ C:\Users\<you>\Documents\JavafxSDK\javafx-sdk-24.0.1\
 1 . Build & run directly from Maven (sanity check)
 ────────────────────────────────────────────────────────────────────────────────
 
-cd CraftyProject\crafty-gui
-mvn clean javafx:run         # the GUI must appear (be sure that core jar is created)
+cd CraftyProject
+mvn -pl crafty-gui -am install
+cd crafty-gui
+mvn javafx:run
+
+The install step refreshes the local core and institution dependencies. The GUI
+should appear after javafx:run.
 ────────────────────────────────────────────────────────────────────────────────
 2 . Maven package phase – create the runnable JAR and copy JavaFX runtime
 ────────────────────────────────────────────────────────────────────────────────
@@ -36,10 +41,11 @@ maven-shade-plugin – produces the fat jar
 maven-antrun-plugin – copies JavaFX lib and bin to
 target/fxjars/lib and target/fxjars/bin.
 
-Build:
+Build from the CraftyProject repository root so Maven uses the current
+crafty-core and crafty-institution sources:
 
-mvn clean package
-Afterwards target\ must contain :
+mvn -pl crafty-gui -am clean package
+Afterwards crafty-gui\target\ must contain :
 
 crafty-gui-0.0.1-SNAPSHOT.jar     
 fxjars\
@@ -65,7 +71,7 @@ Duplicate package “javafx.fxml”	Both shaded & original jar present; delete o
 ────────────────────────────────────────────────────────────────────────────────
 4 . Create the installer with jpackage
 ────────────────────────────────────────────────────────────────────────────────
-Run inside the target folder: (be sure you are in ..\CraftyProject\crafty-gui NOT in ..\CraftyProject\crafty-gui\target)
+Run outside the target folder: (be sure you are in ..\CraftyProject\crafty-gui NOT in ..\CraftyProject\crafty-gui\target)
 
 jpackage ^
   --type exe ^
@@ -79,7 +85,7 @@ jpackage ^
   --java-options "--enable-native-access=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED" ^
   --win-console ^
   --win-shortcut ^
-  --icon "C:\Users\byari-m\Desktop\TheFolder\Inkscap-Projects\icon.ico" ^
+  --icon "C:\Users\byari-m\Desktop\codexTest\CraftyProject\crafty-gui\src\main\resources\graphic\logoICO.ico" ^
   --resource-dir src\installer\resources ^
   --verbose
   
@@ -341,7 +347,7 @@ Appendix A – full pom.xml  (for reference)
 		<dependency>
 			<groupId>eu.hansolo.fx</groupId>
 			<artifactId>charts</artifactId>
-			<version>21.0.25</version>
+			<version>21.0.21</version>
 			<exclusions>
 				<exclusion>
 					<groupId>org.openjfx</groupId>

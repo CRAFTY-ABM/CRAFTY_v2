@@ -6,7 +6,11 @@ import de.cesr.crafty.core.updaters.Timestep;
 import de.cesr.crafty.core.utils.analysis.StepProfiler;
 import de.cesr.crafty.core.utils.non_java_code_controller.External_variables_Manager_manager;
 import de.cesr.crafty.institution.model.InstitutionConfiguration;
-public final class LlmConnector {
+public final class LlmConnector implements AutoCloseable {
+	@Override
+	public void close() {
+		paradigms.close();
+	}
 	private static final CustomLogger LOGGER = new CustomLogger(LlmConnector.class);
 	private final ParadigmRuntimeSet paradigms = new ParadigmRuntimeSet();
 	private final LlmTargetRuntimeSet targets = new LlmTargetRuntimeSet();

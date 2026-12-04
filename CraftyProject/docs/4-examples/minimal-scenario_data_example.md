@@ -129,25 +129,25 @@ minimal-scenario_data_example
     │
     └───LandUseControl (optional)
         ├───<Mask_1>
-        │   │   default_<Mask_1>_Mask_Restrictions.csv
-        │   │
         │   ├───<scenario_1>
+        │   │       default_<Mask_1>_Mask_Restrictions.csv
         │   │       Mask_Year_<year_0>.csv
         │   │       Mask_Year_<year_k>.csv
         │   │
         │   └───<scenario_2>
+        │           default_<Mask_1>_Mask_Restrictions.csv
         │           Mask_Year_<year_0>.csv
         │           Mask_Year_<year_i>.csv
         │           Mask_Year_<year_j>.csv
         │
         └───<Mask_2>
-            │   default_<Mask_2>_Mask_Restrictions.csv
-            │
             ├───<scenario_1>
+            │       default_<Mask_2>_Mask_Restrictions.csv
             │       Mask_Year_<year_0>.csv
             │       Mask_Year_<year_m>.csv
             │
             └───<scenario_2>
+                    default_<Mask_2>_Mask_Restrictions.csv
                     Mask_Year_<year_0>.csv
                     Mask_Year_<year_n>.csv
 ```

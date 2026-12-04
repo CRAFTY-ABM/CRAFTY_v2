@@ -90,7 +90,13 @@
 									</content>
 								</Tab>
 
-								<Tab text="Institutions">
+								<Tab text="Run configuration">
+									<content>
+										<fx:include fx:id="runConfig" source="/fxmlControllers/RunCofig.fxml" />
+									</content>
+								</Tab>
+
+								<Tab fx:id="institutionsTab" text="Institutions">
 									<tooltip>
 										<Tooltip text="Institution policies and targets overview" />
 									</tooltip>
@@ -109,9 +115,9 @@
 									<content>
 										<VBox>
 											<children>
-												<fx:include
+												<fx:include fx:id="modelRunnerDashboard"
 													source="/fxmlControllers/ModelRunnerDashboard.fxml" />
-												<TabPane minHeight="0.0" minWidth="0.0"
+												<TabPane fx:id="runnerSubTabs" minHeight="0.0" minWidth="0.0"
 													prefHeight="180.0" prefWidth="200.0"
 													VBox.vgrow="ALWAYS">
 													<tabs>
@@ -125,7 +131,7 @@
 															</content>
 														</Tab>
 
-														<Tab text="Targets">
+														<Tab fx:id="targetsTab" text="Targets">
 															<tooltip>
 															<Tooltip text="Target value tracking" />
 															</tooltip>
@@ -135,7 +141,7 @@
 															</content>
 														</Tab>
 
-														<Tab text="Policies">
+														<Tab fx:id="policiesTab" text="Policies">
 															<tooltip>
 															<Tooltip text="Policy value tracking" />
 															</tooltip>

@@ -109,7 +109,7 @@ public class Crafty_To_Plum_Mapper2 {
 
 		// make a directory
 		// create csv fine then done file
-		String dir = PathTools.makeDirectory(ConfigLoader.config.plumOutPutPath + File.separator + "crafty");
+		String dir = PathTools.makeDirectory(ConfigLoader.config.plum_output_path + File.separator + "crafty");
 		dir = PathTools.makeDirectory(dir + File.separator + year);
 		CsvTools.writeCSVfileString(dataInput, Paths.get(dir + File.separator + "production.csv"));
 		PathTools.writeFile(dir + File.separator + "done", "", false);
@@ -129,7 +129,7 @@ public class Crafty_To_Plum_Mapper2 {
 			dataInput.get("Production").add(String.valueOf(supply));
 			dataInput.get("Net_imports").add("0");
 		});
-		CsvTools.writeCSVfileString(dataInput, Paths.get(ConfigLoader.config.plumOutPutPath
-				+ PathTools.asFolder("crafty") + year + File.separator + "wood.csv"));
+		CsvTools.writeCSVfileString(dataInput, Paths.get(ConfigLoader.config.plum_output_path
+				+ PathTools.asFolder("crafty") + year + File.separator + "wood_harvest.csv"));
 	}
 }

@@ -27,23 +27,26 @@ public class Plum_Listener {
 //	Set<String> comoFullSet = new HashSet<>();
 	Map<String, Map<String, Double>> comoDemandsByCountry = new HashMap<>(); // <country,como,demand_value>
 	Map<String, Map<String, Double>> comoLeftDemandsByCountry = new HashMap<>(); // <country,como,demand_value>
+	Map<String, Map<String, Double>> comoUseTargetsByCountry = new HashMap<>(); // crop production + imports; wood demand
 
-	Map<String, Map<String, Double>> foddercropsFractionByCountry = new HashMap<>();// <country,
-																					// <como,fraction>>
-	private Map<String, Double> foddercropsFraction = new HashMap<>();
-	Map<String, Map<String, Double>> bioFractionByCountry = new HashMap<>(); // <country, <como,fraction>>
+	Map<String, Map<String, Double>> feedShareByCountry = new HashMap<>();
+	Map<String, Map<String, Double>> bioenergyShareByCountry = new HashMap<>();
 
 	Map<String, Map<String, Double>> rumFactor = new HashMap<>();// <contry,como,factor>
 	Map<String, Map<String, Double>> monFactor = new HashMap<>();// <contry,como,factor>
 	Map<String, Map<String, Double>> initialImport = new HashMap<>();// <contry,como,factor>
+	private PlumBaselineSnapshot baselineSnapshot;
 
 	Map<String, Double> woodfuel = new HashMap<>();// <contry,WoodfuelDemand>
 	Map<String, Double> roundwood = new HashMap<>();// <contry,RoundwoodDemand>
+	Map<String, Double> baselineWoodHarvestByCountry = new HashMap<>();
+	Map<String, Double> baselineWoodAvailabilityByCountry = new HashMap<>();
 
 	Map<String, Double> comoDemandsAgg = new HashMap<>(); // <como,demand_value>
 	private Map<String, List<Double>> dmListner = new LinkedHashMap<>();
 
-	HashMap<String, Double> commoditiesPrice = new HashMap<>();
+	Map<String, Double> comoPrices = new HashMap<>();
+	final Map<String, Double> baselineComoPrices = new HashMap<>();
 	private Map<String, List<Double>> comoPriceListner = new LinkedHashMap<>();
 
 	public Plum_Listener(Mapper mapper) {
@@ -52,79 +55,41 @@ public class Plum_Listener {
 
 	public void setup() {
 		getInitialFactors();
-		getComoDemands(Timestep.getCurrentYear());
+		getComoDemands(Timestep.getStartYear());
 	}
 
 	public void step() {
 		LOGGER.info("Plum_Listener step(): Timestep.getCurrentYear():  " + Timestep.getCurrentYear());
 		getComoDemands(Timestep.getCurrentYear());
-		commoditiesPrice(Timestep.getCurrentYear());
+		loadComoPrices(Timestep.getCurrentYear());
 		exportCSVs();
 	}
 
-	private void commoditiesPrice(int year) {
-		commoditiesPrice.clear();
-		
-		Path path = PathTools.fileFilter(Mapper.allpaths, "domestic.txt").get(0);
-		LOGGER.info("commoditiesPrice: domestic path:  " + path);
-		if (path == null || !path.toFile().isFile()) {
-			LOGGER.fatal("System can not find domestic.txt in Plum outputs");
+	private void loadComoPrices(int year) {
+		Path output = Paths.get(ConfigLoader.config.plum_output_path);
+		comoPrices.clear();
+		comoPrices.putAll(ComoPriceIndex.readExportPrices(
+				output.resolve("domestic.txt"), output.resolve("wood.txt"), year));
+		if (year == Timestep.getStartYear()) {
+			baselineComoPrices.clear();
+			baselineComoPrices.putAll(comoPrices);
+		} else if (baselineComoPrices.isEmpty()) {
+			throw new IllegalStateException("The coupled start-year PLUM prices must be read before year " + year);
 		}
-		Map<String, List<String>> csv = CsvProcessors.ReadAsaHash(path);
-
-		for (int i = 0; i < csv.get("Year").size(); i++) {
-			if (Utils.sToI(csv.get("Year").get(i)) == year) {
-				commoditiesPrice.putIfAbsent(csv.get("Crop").get(i), Utils.sToD(csv.get("Export_price").get(i)));
-			}
-		}
-		// add wood
-		path = PathTools.fileFilter(Mapper.allpaths, "wood.txt").get(0);
-
-		Map<String, List<String>> csvWood = CsvProcessors.ReadAsaHash(path);
-		for (int i = 0; i < csvWood.get("Year").size(); i++) {
-			if (Utils.sToI(csvWood.get("Year").get(i)) == year) {
-				commoditiesPrice.putIfAbsent("wood", Utils.sToD(csvWood.get("Export_price").get(i)));
-				break;
-			}
-		}
-		comoPriceListner.putIfAbsent("Year", new ArrayList<>());
-		comoPriceListner.get("Year").add((double) year);
-		commoditiesPrice.forEach((como, value) -> {
-			comoPriceListner.putIfAbsent(como, new ArrayList<>());
-			comoPriceListner.get(como).add(value);
-		});
-		LOGGER.info("commoditiesPrice: comoPriceListner.keySet():  " + comoPriceListner.keySet());
+		comoPriceListner.computeIfAbsent("Year", key -> new ArrayList<>()).add((double) year);
+		comoPrices.forEach((como, value) ->
+				comoPriceListner.computeIfAbsent(como, key -> new ArrayList<>()).add(value));
+		LOGGER.info("PLUM como export prices loaded for " + year + ": " + comoPrices.keySet());
 	}
 
 	private void getInitialFactors() {
-		Path path = PathTools.fileFilter(Mapper.allpaths, "domestic.txt").get(0);
-		Map<String, List<String>> csv = CsvProcessors.ReadAsaHash(path);
-		for (int i = 0; i < csv.get("Country").size(); i++) {
-			rumFactor.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
-			monFactor.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
-			initialImport.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
-//			comoFullSet.add(csv.get("Crop").get(i));
-		}
-
-		for (int i = 0; i < csv.get("Year").size(); i++) {
-			if (Utils.sToI(csv.get("Year").get(i)) == Timestep.getStartYear()) {
-				String country = csv.get("Country").get(i);
-				String crop = csv.get("Crop").get(i);
-
-				double production = Utils.sToD(csv.get("Production").get(i));
-
-				if (!comoSet.contains(crop)) {
-					double netImport = Utils.sToD(csv.get("Net_imports").get(i));
-					double factorRum = Utils.sToD(csv.get("Rum_feed_amount").get(i)) / (production + netImport);
-					double factorMon = Utils.sToD(csv.get("Mon_feed_amount").get(i)) / (production + netImport);
-					rumFactor.get(country).put(crop,
-							Double.isNaN(factorRum) || Double.isInfinite(factorRum) ? 0 : factorRum);
-					monFactor.get(country).put(crop,
-							Double.isNaN(factorMon) || Double.isInfinite(factorMon) ? 0 : factorMon);
-					initialImport.get(country).put(crop, netImport);
-				}
-			}
-		}
+		baselineSnapshot = PlumBaselineSnapshot.load(
+				Paths.get(ConfigLoader.config.plum_calibration_path), Timestep.getStartYear());
+		feedShareByCountry = baselineSnapshot.feedShareByCountry;
+		bioenergyShareByCountry = baselineSnapshot.bioenergyShareByCountry;
+		rumFactor = baselineSnapshot.ruminantShareByCountry;
+		monFactor = baselineSnapshot.monogastricShareByCountry;
+		initialImport = baselineSnapshot.initialImportsByCountry;
 
 		dmListner.put("Year", new ArrayList<>());
 		rumFactor.values().iterator().next().keySet().forEach(como -> {
@@ -135,13 +100,20 @@ public class Plum_Listener {
 		Path wood = PathTools.fileFilter(Mapper.allpaths, "wood.txt").get(0);
 		Map<String, List<String>> woodCSV = CsvProcessors.ReadAsaHash(wood);
 		for (int i = 0; i < woodCSV.get("Country").size(); i++) {
-			if (mapper.countryLongToShortName.containsKey(woodCSV.get("Country").get(i))) {
+			if (Utils.sToI(woodCSV.get("Year").get(i)) == Timestep.getStartYear()
+					&& mapper.countryLongToShortName.containsKey(woodCSV.get("Country").get(i))) {
 				String country = woodCSV.get("Country").get(i);
 				double pro = Utils.sToD(woodCSV.get("Production").get(i));
 				double impo = Utils.sToD(woodCSV.get("Net_imports").get(i));
-				double round = Utils.sToD(woodCSV.get("RoundwoodDemand").get(i)) / (pro + impo);
+				double availability = pro + impo;
+				if (!Double.isFinite(pro) || pro < 0 || !Double.isFinite(availability) || availability <= 0) {
+					throw new IllegalArgumentException("Invalid baseline wood production or availability for " + country);
+				}
+				baselineWoodHarvestByCountry.put(country, pro);
+				baselineWoodAvailabilityByCountry.put(country, availability);
+				double round = Utils.sToD(woodCSV.get("RoundwoodDemand").get(i)) / availability;
 				round = Double.isInfinite(round) || Double.isNaN(round) ? 0 : round;
-				double fuel = Utils.sToD(woodCSV.get("WoodfuelDemand").get(i)) / (pro + impo);
+				double fuel = Utils.sToD(woodCSV.get("WoodfuelDemand").get(i)) / availability;
 				fuel = Double.isInfinite(fuel) || Double.isNaN(fuel) ? 0 : fuel;
 				roundwood.put(country, round);
 				woodfuel.put(country, fuel);
@@ -151,8 +123,16 @@ public class Plum_Listener {
 
 	}
 
+	void exportBaselineComoAllocation(Set<String> mappedComos) {
+		String dir = PathTools.makeDirectory(ConfigLoader.config.output_folder_name + File.separator + "plum");
+		baselineSnapshot.writeComoAllocation(Paths.get(dir, "baselineComoAllocation.csv"),
+				Paths.get(ConfigLoader.config.plum_calibration_path), Timestep.getStartYear(),
+				mapper.countryLongToShortName.keySet(), mappedComos);
+	}
+
 	void getComoDemands(int year) {
 		comoDemandsByCountry.clear();
+		comoUseTargetsByCountry.clear();
 //		comoLeftDemandsByCountry.clear();
 		comoDemandsAgg.clear();
 		Path path = PathTools.fileFilter(Mapper.allpaths, "domestic.txt").get(0);
@@ -162,15 +142,24 @@ public class Plum_Listener {
 			if (mapper.countryLongToShortName.containsKey(csv.get("Country").get(i))) {
 				comoDemandsByCountry.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
 				comoLeftDemandsByCountry.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
+				comoUseTargetsByCountry.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
 			}
 		}
 		for (int i = 0; i < csv.get("Country").size(); i++) {
 			if (mapper.countryLongToShortName.containsKey(csv.get("Country").get(i))
 					&& Utils.sToI(csv.get("Year").get(i)) == year) {
-				comoDemandsByCountry.get(csv.get("Country").get(i)).put(csv.get("Crop").get(i),
-						Utils.sToD(csv.get("Production").get(i)));
+				String country = csv.get("Country").get(i);
+				String crop = csv.get("Crop").get(i);
+				double production = Utils.sToD(csv.get("Production").get(i));
+				double imports = Utils.sToD(csv.get("Net_imports").get(i));
+				double useTarget = production + imports;
+				if (!Double.isFinite(useTarget) || useTarget < 0) {
+					throw new IllegalArgumentException("Invalid PLUM crop availability for " + country + "/" + crop);
+				}
+				comoDemandsByCountry.get(country).put(crop, production);
+				comoUseTargetsByCountry.get(country).put(crop, useTarget);
 				comoLeftDemandsByCountry.get(csv.get("Country").get(i)).putIfAbsent(csv.get("Crop").get(i),
-						Utils.sToD(csv.get("Production").get(i)));
+						production);
 			}
 		}
 
@@ -181,9 +170,16 @@ public class Plum_Listener {
 		for (int i = 0; i < csvWood.get("Year").size(); i++) {
 			if (csvWood.get("Year").get(i).equals(String.valueOf(year))) {
 				if (mapper.countryLongToShortName.containsKey(csvWood.get("Country").get(i))) {
-					comoDemandsByCountry.get(csvWood.get("Country").get(i)).put("wood",
+					String country = csvWood.get("Country").get(i);
+					comoDemandsByCountry.get(country).put("wood",
 							Utils.sToD(csvWood.get("Production").get(i))
 									+ Utils.sToD(csvWood.get("Net_imports").get(i)));
+					double woodDemand = Utils.sToD(csvWood.get("RoundwoodDemand").get(i))
+							+ Utils.sToD(csvWood.get("WoodfuelDemand").get(i));
+					if (!Double.isFinite(woodDemand) || woodDemand < 0) {
+						throw new IllegalArgumentException("Invalid PLUM wood demand for " + country);
+					}
+					comoUseTargetsByCountry.get(country).put("wood", woodDemand);
 				}
 			}
 		}
@@ -196,42 +192,6 @@ public class Plum_Listener {
 		
 		LOGGER.info("comoDemandsByCountry.keySet():  " + comoDemandsByCountry.keySet());
 
-	}
-
-	void getFoddercropsFraction() {
-		foddercropsFractionByCountry.clear();
-		Map<String, List<String>> csv = CsvProcessors
-				.ReadAsaHash(PathTools.fileFilter(Mapper.allpaths, "domestic.txt").get(0));
-
-		for (int i = 0; i < csv.get("Country").size(); i++) {
-			foddercropsFractionByCountry.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
-		}
-
-		for (int i = 0; i < csv.get("Crop").size(); i++) {
-			double fraction = (Utils.sToD(csv.get("Rum_feed_amount").get(i))
-					+ Utils.sToD(csv.get("Mon_feed_amount").get(i)))
-					/ (Utils.sToD(csv.get("Production").get(i)) + Utils.sToD(csv.get("Net_imports").get(i)));
-			foddercropsFractionByCountry.get(csv.get("Country").get(i)).put(csv.get("Crop").get(i),
-					Double.isNaN(fraction) ? 0 : fraction);
-		}
-		foddercropsFractionByCountry.forEach((country, v) -> {
-			v.forEach((como, vv) -> {
-				if (!como.equals("rice"))
-					foddercropsFraction.merge(como, vv / foddercropsFractionByCountry.size(), Double::sum);
-			});
-		});
-	}
-
-	void getbioFractionBycountry() {
-		Path bio_fractions_df = PathTools.fileFilter(Mapper.allpaths, "bio_fractions_df.csv").get(0);
-		Map<String, List<String>> csv = CsvProcessors.ReadAsaHash(bio_fractions_df);
-		for (int i = 0; i < csv.get("Country").size(); i++) {
-			bioFractionByCountry.putIfAbsent(csv.get("Country").get(i), new HashMap<>());
-		}
-		for (int i = 0; i < csv.get("Crop").size(); i++) {
-			bioFractionByCountry.get(csv.get("Country").get(i)).putIfAbsent(csv.get("Crop").get(i),
-					Utils.sToD(csv.get("BioFraction").get(i)));
-		}
 	}
 
 	private void exportCSVs() {

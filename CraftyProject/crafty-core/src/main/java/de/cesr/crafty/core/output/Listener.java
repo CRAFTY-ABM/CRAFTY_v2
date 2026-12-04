@@ -20,10 +20,8 @@ import de.cesr.crafty.core.crafty.Service;
 import de.cesr.crafty.core.dataLoader.ProjectLoader;
 import de.cesr.crafty.core.dataLoader.afts.AFTsLoader;
 import de.cesr.crafty.core.dataLoader.land.CellsLoader;
-import de.cesr.crafty.core.dataLoader.land.MaskLoader;
 import de.cesr.crafty.core.dataLoader.serivces.ServiceSet;
 import de.cesr.crafty.core.updaters.AbstractUpdater;
-import de.cesr.crafty.core.updaters.LandMaskUpdater;
 import de.cesr.crafty.core.updaters.RegionsModelRunnerUpdater;
 import de.cesr.crafty.core.updaters.SupplyUpdater;
 import de.cesr.crafty.core.updaters.Timestep;
@@ -31,7 +29,6 @@ import de.cesr.crafty.core.utils.file.CsvTools;
 import de.cesr.crafty.core.utils.file.PathTools;
 import de.cesr.crafty.core.utils.general.Utils;
 import de.cesr.crafty.core.utils.graphics.CellCsvOutputHandler;
-import de.cesr.crafty.core.utils.graphics.MapPngExporter;
 
 /**
  * Central output listener for headless CRAFTY runs.
@@ -116,6 +113,8 @@ public class Listener extends AbstractUpdater {
 	}
 
 	public void initializeListeners() {
+		compositionAftHash.clear();
+		servicedemandHash.clear();
 		initializeListExportingYearsMap();
 		servicedemandListener = new String[Timestep.getSize() + 1][ServiceSet.getServicesList().size() * 2 + 1];
 		equilibredServicedemandListener = new String[Timestep.getSize() + 1][ServiceSet.getServicesList().size() * 2
@@ -293,7 +292,9 @@ public class Listener extends AbstractUpdater {
 
 	public void writOutPutMap() {
 		if (yearsMapExporting.contains(Timestep.getCurrentYear())) {
-			writeMap();
+			if (ConfigLoader.config.generate_map_output_files) {
+				writeMap();
+			}
 			PngGenerator.generatePNGs();
 		}
 	}
@@ -301,7 +302,8 @@ public class Listener extends AbstractUpdater {
 	public static void initializeListExportingYearsMap() {
 		int y = 0;
 		for (int year = Timestep.getStartYear(); year < Timestep.getEndtYear() + 1; year++) {
-			if (ConfigLoader.config.generate_map_output_files) {
+			if (ConfigLoader.config.generate_map_output_files
+					|| ConfigLoader.config.map_png != null && ConfigLoader.config.map_png.enabled) {
 				if (ConfigLoader.config.map_output_years instanceof Integer) {
 					ConfigLoader.config.map_output_frequency = (int) ConfigLoader.config.map_output_years;
 					if (ConfigLoader.config.map_output_frequency != 0) {
@@ -315,8 +317,8 @@ public class Listener extends AbstractUpdater {
 					if (listYears.contains(year)) {
 						yearsMapExporting.add(year);
 					}
-				} else if (ConfigLoader.config.map_output_frequency != 0) {
-					if (Timestep.getTick() % ConfigLoader.config.map_output_frequency == 0 || Timestep.getTick() == 0) {
+				} else if (ConfigLoader.config.map_output_frequency > 0) {
+					if (y % ConfigLoader.config.map_output_frequency == 0 || year == Timestep.getEndtYear()) {
 						yearsMapExporting.add(year);
 					}
 				}
@@ -329,38 +331,18 @@ public class Listener extends AbstractUpdater {
 
 		CellCsvOutputHandler.fromConfig().export(ConfigLoader.config.output_folder_name + File.separator
 				+ ProjectLoader.getScenario() + "-Cell-" + Timestep.getCurrentYear() + ".csv", CellsLoader.hashCell);
-
-		if (ConfigLoader.config.generate_forced_mask_outputs) {
-			String tmp = PathTools.makeDirectory(
-					ConfigLoader.config.output_folder_name + File.separator + "cells-forced-to-change-by-masks");
-			MaskLoader.restriction_paths.keySet().forEach(maskType -> {
-				if (LandMaskUpdater.cellsForecedToChange.get(maskType).size() > 0) {
-					CellCsvOutputHandler.fromConfig().export(
-							tmp + File.separator + maskType + "-" + Timestep.getCurrentYear() + ".csv",
-							LandMaskUpdater.cellsForecedToChange.get(maskType));
-					LOGGER.info("number of cells forced  to change by mask (" + maskType + "):  "
-							+ LandMaskUpdater.cellsForecedToChange.get(maskType).size());
-
-					String outDir = PathTools.makeDirectory(ConfigLoader.config.output_folder_name + File.separator
-							+ "MapsPlots" + File.separator + maskType + "_" + Timestep.getCurrentYear() + ".png");
-
-					MapPngExporter.exportOwnerMapAsPng(new File(outDir),
-							LandMaskUpdater.cellsForecedToChange.get(maskType), "forced_" + maskType);
-					LandMaskUpdater.cellsForecedToChange.get(maskType).clear();
-				}
-			});
-		}
 	}
 
 	public static void outputfolderPath(String outputpath, String outputName) {
-		if (outputName.equals("") || outputName.equalsIgnoreCase("Default")) {
+		String folderName = outputName.strip();
+		if (folderName.isEmpty() || folderName.equalsIgnoreCase("Default")) {
 			ConfigLoader.config.output_folder_name = "Default simulation folder";
 			LocalDateTime now = LocalDateTime.now();
 			DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy_MM_dd_HH_mm");
 			String formattedDate = now.format(formatter);
 			ConfigLoader.config.output_folder_name = "Default_Run_Output_" + formattedDate;
 		} else {
-			ConfigLoader.config.output_folder_name = outputName;
+			ConfigLoader.config.output_folder_name = folderName;
 		}
 		if (outputpath == null) {
 			outputpath = PathTools.makeDirectory(ProjectLoader.getProjectPath() + File.separator + "output");

@@ -5,6 +5,7 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Paths;
 import java.util.Collection;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -25,6 +26,7 @@ import de.cesr.crafty.core.utils.file.CsvTools;
 import de.cesr.crafty.core.utils.file.PathTools;
 import de.cesr.crafty.core.utils.general.DeterministicAggregation;
 import de.cesr.crafty.core.utils.general.Utils;
+import de.cesr.crafty.core.utils.graphics.ChartExporter;
 
 /**
  * Optional diagnostics updater that tracks and exports detailed supply composition by AFT.
@@ -57,8 +59,11 @@ public class Tracker extends AbstractUpdater {
 	private static final CustomLogger LOGGER = new CustomLogger(Tracker.class);
 
 	public static Map<String, Map<Integer, Map<String, Integer>>> sankeydata = new ConcurrentHashMap<>();
+	// Service -> AFT -> annual production, indexed from the simulation start year.
+	static final Map<String, Map<String, ArrayList<Double>>> supplyByAftHistory = new LinkedHashMap<>();
 
 	public Tracker() {
+		supplyByAftHistory.clear();
 		Iterator<String> var1 = AFTsLoader.getAftHash().keySet().iterator();
 
 		while (var1.hasNext()) {
@@ -107,11 +112,54 @@ public class Tracker extends AbstractUpdater {
 					.forEach(entry -> totalSupplyTracked.merge(entry.getKey(), entry.getValue(), Double::sum)));
 			writeMatrixToCSV(container, ConfigLoader.config.output_folder_name + File.separator + "SupplyTracker_"
 					+ Timestep.getCurrentYear() + ".csv");
+			if (ConfigLoader.config.generate_chart_plots_png) {
+				recordSupplyHistory(Timestep.getCurrentYear(), container);
+			}
 			LOGGER.trace("Time taken for trackSupply " + (System.currentTimeMillis() - staetTime) + " ms");
 		}
 		if (Timestep.getTick() == Timestep.getSize() - 1) {
 			sankyData();
 		}
+	}
+
+	/** Retain numeric snapshots from the same aggregation used by SupplyTracker CSVs. */
+	static void recordSupplyHistory(int year, Map<String, Map<String, Double>> supply) {
+		int index = year - Timestep.getStartYear();
+		for (String service : ServiceSet.getServicesList()) {
+			Map<String, ArrayList<Double>> series = supplyByAftHistory.computeIfAbsent(service,
+					key -> new LinkedHashMap<>());
+			// Retain AFTs that disappear, and backfill zero production for newly appearing AFTs.
+			Set<String> labels = new TreeSet<>(series.keySet());
+			labels.addAll(supply.keySet());
+			for (String label : labels) {
+				ArrayList<Double> values = series.computeIfAbsent(label, key -> new ArrayList<>());
+				while (values.size() <= index) {
+					values.add(0d);
+				}
+				values.set(index, supply.getOrDefault(label, java.util.Collections.emptyMap())
+						.getOrDefault(service, 0d));
+			}
+		}
+	}
+
+	/** Export one global service-production chart per service for all recorded years. */
+	public static void exportSupplyCharts(String plotsPath, Map<String, String> aftColors) {
+		if (!ConfigLoader.config.track_changes || !ConfigLoader.config.generate_output_files
+				|| !ConfigLoader.config.generate_chart_plots_png || supplyByAftHistory.isEmpty()) {
+			return;
+		}
+		String directory = PathTools.makeDirectory(plotsPath + File.separator + "supply_by_aft");
+		supplyByAftHistory.forEach((service, series) -> {
+			Map<String, ArrayList<Double>> producingAfts = new LinkedHashMap<>();
+			series.forEach((aft, values) -> {
+				if (values.stream().anyMatch(value -> value != 0d)) {
+					producingAfts.put(aft, values);
+				}
+			});
+			ChartExporter.createAndSaveChartAsPNG(producingAfts, aftColors,
+					Timestep.getStartYear(), service + " - production by AFT",
+					directory + File.separator + service, true);
+		});
 	}
 
 	private void sankyData() {

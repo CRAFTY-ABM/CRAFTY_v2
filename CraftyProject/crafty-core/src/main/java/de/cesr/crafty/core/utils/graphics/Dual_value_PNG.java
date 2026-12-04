@@ -18,7 +18,6 @@ import javax.imageio.ImageIO;
 
 import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.crafty.Cell;
-import de.cesr.crafty.core.dataLoader.land.CellsLoader;
 import de.cesr.crafty.core.output.Listener;
 import de.cesr.crafty.core.updaters.Timestep;
 
@@ -40,8 +39,11 @@ public class Dual_value_PNG {
 		if (!Listener.yearsMapExporting.contains(year))
 			return;
 
-		int mapWidth = CellsLoader.maxX + 1;
-		int mapHeight = CellsLoader.maxY + 1;
+		CellMapBounds bounds = CellMapBounds.fromCells(cells);
+		if (bounds == null)
+			return;
+		int mapWidth = bounds.width;
+		int mapHeight = bounds.height;
 
 		// -------------------------------------------------
 		// 1) Use zero as the lower bound
@@ -64,8 +66,8 @@ public class Dual_value_PNG {
 			if (c == null)
 				return;
 
-			int x = c.getX();
-			int y = c.getY();
+			int x = bounds.x(c);
+			int y = bounds.y(c);
 
 			if (x < 0 || y < 0 || x >= mapWidth || y >= mapHeight)
 				return;
@@ -108,10 +110,9 @@ public class Dual_value_PNG {
 		int legendAreaHeight = legendGridSize + legendBottomPadding;
 
 		int canvasWidth = marginLeft + mapWidth + gapMapLegend + legendAreaWidth + marginLeft;
-		int canvasHeight = Math.max(
-				marginTop + mapHeight + marginBottom,
-				marginTop + legendAreaHeight + marginBottom
-		);
+		int legendOffsetY = clampInt((int) Math.round(baseSize * 0.02), 20, 120);
+		int contentHeight = Math.max(mapHeight, legendOffsetY + legendAreaHeight);
+		int canvasHeight = marginTop + contentHeight + marginBottom;
 
 		BufferedImage finalImage = new BufferedImage(canvasWidth, canvasHeight, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = finalImage.createGraphics();
@@ -125,11 +126,11 @@ public class Dual_value_PNG {
 			g.fillRect(0, 0, canvasWidth, canvasHeight);
 
 			int mapX = marginLeft;
-			int mapY = marginTop;
+			int mapY = marginTop + (contentHeight - mapHeight) / 2;
 			g.drawImage(mapImage, mapX, mapY, null);
 
 			int legendX = mapX + mapWidth + gapMapLegend + legendLeftPadding;
-			int legendY = mapY + clampInt((int) Math.round(baseSize * 0.02), 20, 120);
+			int legendY = marginTop + legendOffsetY;
 
 			drawBivariateLegend3x3(
 					g,

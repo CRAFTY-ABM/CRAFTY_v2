@@ -4,7 +4,7 @@ We added a new mechanism to control how long an owner (AFT) stays on a cell befo
 
 ### What’s new
 
-* **Each cell** now stores an `owner_life_counter` (how many years the current owner has been on that cell).
+* **Each cell** now stores an `owner_life_counter` (completed years under its current owner).
 * **Each AFT** can optionally define:
 
   * `min_life_cycle`
@@ -17,15 +17,16 @@ We added a new mechanism to control how long an owner (AFT) stays on a cell befo
 
 ### How it works
 
-* For each cell, `owner_life_counter` increases every simulation year.
-* When ownership changes, the counter **resets** for the new owner.
+* At baseline load, each cell whose initial AFT has `min_life_cycle > 0` receives a seed-based pseudo-random `owner_life_counter` in `[0, min_life_cycle)`. The value depends on the run seed, start year, cell coordinates, and AFT label, so repeated runs with the same inputs reproduce it. Cells without an owner or with `min_life_cycle <= 0` start at `0`.
+* The counter increases once at the start of each subsequent simulation year.
+* When ownership changes, including a forced-mask change, the counter **resets to 0** for the new owner.
 * The counter is compared to the AFT’s min/max rules:
 
   * If `owner_life_counter < min_life_cycle` → the cell **does not participate** in:
 
     * competitiveness
     * land abandonment
-  * If `owner_life_counter > max_life_cycle` → the cell is **forced into competitiveness** (i.e., must be considered as a competition candidate that year).
+  * If `owner_life_counter >= max_life_cycle` → the cell is **forced into competitiveness** (i.e., must be considered as a competition candidate that year).
 
 ### How to use it
 
@@ -43,7 +44,7 @@ We added a new mechanism to control how long an owner (AFT) stays on a cell befo
 
 ### Notes / important considerations
 
-* If a cell is under a **mask**, the min/max life cycle mechanism **does not apply**.
+* Ordinary competition and abandonment respect `min_life_cycle` on masked and unmasked cells. A forced-mask ownership change can bypass the minimum duration and resets the new owner's counter to `0`.
 * `cellsWhereOwnerExceededMaxLifeCycle` are **additional** cells on top of the usual participation percentages for abandonment/competition (i.e., supplementary to the standard “seed” selection).
 * Exceeding `max_life_cycle` **forces competition**, but does **not** guarantee the owner will lose the land.
 

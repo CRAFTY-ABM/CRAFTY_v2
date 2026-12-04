@@ -54,6 +54,9 @@ public abstract class AbstractModelRunner {
 		profiler.reset();
 		System.out.println("--------------   Step:  " + Timestep.getCurrentYear() + "  ----------------------");
 		for (ModelState s : scheduled) {
+			if (Thread.currentThread().isInterrupted()) {
+				break;
+			}
 			LOGGER.info("ModelState runing class |" + s.getClass().getSimpleName() + "|");
 			try (var t = profiler.section(s.getClass().getSimpleName())) {
 				s.step();

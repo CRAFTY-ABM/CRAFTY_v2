@@ -4,9 +4,10 @@ The `map_png` option allows CRAFTY to export spatial PNG maps directly during a 
 
 ## How it works
 
-PNG map exporting is controlled by two YAML options:
+Enable general outputs and choose the years for PNG maps:
 
 ```yaml
+generate_output_files: true
 map_output_years: 5
 ```
 
@@ -16,7 +17,7 @@ map_output_years: 5
 map_output_years: [2020, 2025, 2030, 2050]
 ```
 
-The `map_png` section defines which maps should be generated:
+The `map_png` section defines which maps should be generated. `single_value` accepts a list, or one string when requesting only one map:
 
 ```yaml
 map_png:
@@ -30,6 +31,7 @@ map_png:
     - behaviour:Attitude_intensification
     - competitiveness
     - owners_life_counter
+    - forced_mask
 
   dual_value:
     - [service:Hardwood, capital:human]
@@ -44,6 +46,8 @@ map_png:
 ```
 
 Set `enabled: true` to activate PNG map exporting.
+
+`forced_mask` creates one combined map of every configured or discovered land-control mask for each selected year. Each mask gets a distinct color in the legend, and unmasked land is gray. The output is `MapsPlots/masks/all_masks/all_masks_<year>.png`. For this map alone, you can write `single_value: forced_mask`.
 
 ## Map types
 

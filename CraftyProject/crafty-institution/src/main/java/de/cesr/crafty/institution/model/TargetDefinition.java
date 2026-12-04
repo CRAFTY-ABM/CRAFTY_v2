@@ -22,6 +22,10 @@ public record TargetDefinition(String id, String name, List<CraftyElementRef> ob
 		if (observations.stream().anyMatch(observation -> observation.type() != observationType)) {
 			throw new IllegalArgumentException("All target observation mappings must use the same type");
 		}
+		if (observationType == EffectType.SERVICE_GAP && observations.stream()
+				.anyMatch(observation -> observation.weight() < 0)) {
+			throw new IllegalArgumentException("ServiceGap observation weights must be nonnegative");
+		}
 		if (normalization == null) {
 			throw new IllegalArgumentException("Target normalization cannot be null");
 		}

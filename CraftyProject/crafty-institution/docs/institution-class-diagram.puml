@@ -33,6 +33,7 @@ package "model" #EAF7EA {
     schedule: ActivationSchedule
     scope: SpatialScope
     budget: BudgetDefinition
+    strength: double
     targets: List<TargetReference>
     policies: Map<String, PolicyDefinition>
     decisionEngine: DecisionEngineDefinition

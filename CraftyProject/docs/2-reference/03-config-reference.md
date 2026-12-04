@@ -31,7 +31,7 @@ When both forms are present, the canonical key wins and CRAFTY prints a warning.
 | `BASELINE_path` | `baseline_path` |
 | `CAPITALS_directory` | `capitals_directory` |
 | `gisPath` / `GIS_data_path` | `gis_path` |
-| `landControle_directories` | `land_control_directories` |
+| `landControle_directories` | Removed; use `mask` entries |
 | `Behevoir_Cells_directory` | `cell_behaviour_parameters_directory` |
 | `SHOCKS_Maps_directory` | `shock_maps_directory` |
 | `aft_production_directory` | `aft_production_parameters_directory` |
@@ -50,7 +50,6 @@ When both forms are present, the canonical key wins and CRAFTY prints a warning.
 | `takeOverUnmanageCells_percentage` | `unmanaged_cell_takeover_fraction` |
 | `Output_path` | `output_path` |
 | `generate_charts_plots_PNG` | `generate_chart_plots_png` |
-| `generate_map_PAs_forced` | `generate_forced_mask_outputs` |
 | `export_LOGGER` | `export_logger` |
 | `LOGGER_info` | `logger_info` |
 | `LOGGER_warn` | `logger_warn` |
@@ -70,6 +69,8 @@ When both forms are present, the canonical key wins and CRAFTY prints a warning.
 | `plumCalibPath` | `plum_calibration_path` |
 | `plumOutPutPath` | `plum_output_path` |
 | `services_commodities_map` | `service_commodity_mapping_path` |
+
+Set `wait_for_plum_done: true` to wait for PLUM's `<year>/done` before each CRAFTY step. It defaults to `false` so CRAFTY can replay existing PLUM output without a live PLUM process.
 
 Removed options are ignored with a warning when found in an older YAML file. This includes the regional tax
 inputs, `mutate_on_competition_win`, `mutation_interval`, `generate_chart_plots_pdf`,
@@ -118,7 +119,7 @@ These keys let you *override* the dataset’s default scenario discovery and poi
 | `metadata_directory` | string | Folder containing metadata tables (services list, capitals list, etc.). |
 | `baseline_path` | string | Baseline CSV path (initial ownership/land use). |
 | `capitals_directory` | string | Folder containing capital maps for the selected scenario (often year-indexed). |
-| `land_control_directories` | list[string] | One or more LandUseControl / mask directories to apply (can stack multiple controls). |
+| `mask` | list[object] | Named masks with `name`, `isforced`, `priority`, and direct `directoryPath`; omit to discover scenario/default folders automatically. |
 | `aft_production_parameters_directory` | string | AFT production definitions directory (default production tables). |
 | `aft_behaviour_parameters_directory` | string | Per-AFT give-in, give-up, and abandonment behaviour parameters. |
 | `service_demands_path` | string | Demand file or demand directory for services (world or region-aware). |
@@ -183,7 +184,7 @@ Neighbour effects reduce the competitor search space by prioritising AFTs presen
 
 | Key | Type | Meaning |
 |---|---:|---|
-| `cell_selection` | string | Selection mode: `rank` chooses the lowest-utility cells; `random` chooses a deterministic pseudo-random subset. |
+| [`cell_selection`](../1-user-guide/cell_selection-sensitivities.md) | string | Selection mode: `rank` chooses the lowest-utility cells; `random` chooses a deterministic pseudo-random subset. See the linked SSP126 and SSP370 comparison. |
 | `random_seed` | integer | Fixed run seed used for random selection, ranking tie-breaks, and other stochastic model decisions. |
 
 Examples:
@@ -207,12 +208,38 @@ The former overloaded `seedID` key is deprecated. A legacy value of `rank` is mi
 | Key | Type | Range | Meaning |
 |---|---:|---:|---|
 | `land_abandonment_fraction` | number | 0..1 | Max fraction of cells that can abandon land per tick (year). |
-| `participating_cell_fraction` | number | 0..1 | Fraction of cells participating in the competitiveness/competition process per tick. |
+| [`participating_cell_fraction`](../1-user-guide/participating_cell_fraction-sensitivities.md) | number | 0..1 | Fraction of cells participating in the competitiveness/competition process per tick. See the linked SSP126 convergence and stability analysis. |
 | `unmanaged_cell_takeover_fraction` | number | 0..1 | Fraction of unmanaged/abandoned cells considered for take-over. |
 | [`most_competitive_aft_probability`](../1-user-guide/most_competitive_aft_probability-sensitivities.md) | number | 0..1 | Probability of choosing the best-performing competitor (the highest utility); otherwise a random competitor is tested. See the linked SSP370 sensitivity results. |
 | [`marginal_utility_calculations_per_tick`](../1-user-guide/marginal_utility_calculations_per_tick-sensitivities.md) | integer | ≥1 | How many times marginal utility is recalculated per tick; see the linked SSP126 sensitivity results. |
 
 ---
+
+### 8.3 Global institution policy strength
+
+For LLM whole-vector voting, set `llm_decision_samples: 10` in the **main run YAML**.
+The default is `1`; the value must be a positive integer and applies to every LLM
+institution. See [selection rules and archived outputs](../../crafty-institution/docs/llm-decision-voting.md).
+
+Set `institution_policy_multiplier` in the **main run YAML**, not in
+`institutions.yaml`. It defaults to `1.0` and must be finite and non-negative.
+The same value applies to every institution, for both LLM and fuzzy decisions.
+
+```yaml
+institution_policy_multiplier: 0.1
+```
+
+Applied adjustment = effective policy value × element weight × global multiplier.
+For LLM decisions, the effective value is the accumulated policy level with any
+regional delay applied. Capital effects additionally retain their `0.01` percent
+conversion. AFT subsidies remain available to owners and competitors throughout
+the institution's scope.
+
+`1.0` preserves existing strength, `0.1` applies one tenth, `2.0` doubles it,
+and `0.0` produces no institution policy adjustments. This scales applied effects,
+not the recorded decisions, accumulated decision levels, or budget accounting.
+Competition outcomes need not change proportionally. Use a fresh experiment
+directory when comparing multiplier settings.
 
 ## 9) Outputs and plotting
 
@@ -236,6 +263,8 @@ The former overloaded `seedID` key is deprecated. A legacy value of `rank` is mi
 |---|---:|---|
 | `generate_map_output_files` | boolean | Enable exporting cell-level “map snapshots” (large outputs). |
 | `map_output_years` | list[int] | Export maps only for these exact years. |
+| `map_png.enabled` | boolean | Enable the requested PNG maps. |
+| `map_png.single_value: forced_mask` | string or list entry | Request one combined mask map per selected year. Each configured or discovered mask has a distinct color after overlap priority is applied. Requires `generate_output_files` and `map_png.enabled`. |
 
 Some builds also support:
 - `map_output_frequency: N` (export every N years)

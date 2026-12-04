@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import java.io.File;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -125,6 +126,23 @@ class ListenerTest {
             assertEquals(expected, outputFolderName);
         }
     }
+
+	@Test
+	void outputfolderPath_TrimsOuterSpacesButPreservesSpacesWithinName() throws Exception {
+		ensureConfigNotNull();
+		try (MockedStatic<ProjectLoader> projectLoaderMock = mockStatic(ProjectLoader.class)) {
+			projectLoaderMock.when(ProjectLoader::getScenario).thenReturn("MyScenario");
+
+			Listener.outputfolderPath(tempDir.toString(), "use   space ");
+
+			Path expected = tempDir.resolve("MyScenario").resolve("use   space");
+			assertEquals(expected.toString(), getConfigField("output_folder_name"));
+			assertTrue(Files.isDirectory(expected));
+			Path readme = expected.resolve("readme.txt");
+			PathTools.writeFile(readme.toString(), "run notes", false);
+			assertEquals("run notes", Files.readString(readme));
+		}
+	}
 
 	@Test
 	void exportConfigurationFile_DelegatesToConfigToString() {

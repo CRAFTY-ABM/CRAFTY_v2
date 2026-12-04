@@ -15,13 +15,16 @@ import de.cesr.crafty.institution.model.TargetDefinition;
 public final class TargetObserver {
 	private final CellScopeResolver scopeResolver;
 	private final CellServiceValueProvider serviceValues;
+	private final ServiceDemandProvider serviceDemand;
 	private final ExternalValueProvider externalValues;
 	private final ObservationBaselines baselines;
 
 	public TargetObserver(CellScopeResolver scopeResolver, CellServiceValueProvider serviceValues,
+			ServiceDemandProvider serviceDemand,
 			ExternalValueProvider externalValues, ObservationBaselines baselines) {
 		this.scopeResolver = Objects.requireNonNull(scopeResolver, "scopeResolver");
 		this.serviceValues = Objects.requireNonNull(serviceValues, "serviceValues");
+		this.serviceDemand = Objects.requireNonNull(serviceDemand, "serviceDemand");
 		this.externalValues = Objects.requireNonNull(externalValues, "externalValues");
 		this.baselines = Objects.requireNonNull(baselines, "baselines");
 	}
@@ -52,6 +55,8 @@ public final class TargetObserver {
 				: (double) cells.stream().filter(cell -> cell.getOwner() != null)
 						.filter(cell -> element.name().equals(cell.getOwnerName())).count() / cells.size();
 		case SERVICE -> cells.stream().mapToDouble(cell -> serviceValues.value(cell, element.name())).sum();
+		case SERVICE_GAP -> cells.stream().mapToDouble(cell -> serviceValues.value(cell, element.name())).sum()
+				- serviceDemand.value(cells, element.name());
 		case EXTERNAL -> externalValues.value(element.name());
 		case CAPITAL -> capitalAverage(element.name(), cells);
 		};

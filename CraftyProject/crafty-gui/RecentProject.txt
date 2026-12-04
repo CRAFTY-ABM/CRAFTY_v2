@@ -46,3 +46,9 @@ C:\Users\byari-m\Documents\GitRepo\CraftyProject\docs\4-examples\minimal-scenari
 C:\Users\byari-m\Desktop\CRAFTY_DATA\CRAFTY-Finland\Finland-data
 E:\CRAFTY-Global
 C:\Users\byari-m\Desktop\LandSyMM\crafty_data
+C:\Users\byari-m\Desktop\CRAFTY_DATA\data0.8\CRAFTY-EU-1km_upscaled_upscaled_1.5
+C:\Users\byari-m\Desktop\CRAFTY_DATA\reference_upscaled_15
+C:\Users\byari-m\Desktop\CRAFTY_DATA\crafty_eu_upscaled_data_summer_school_2026
+C:\Users\byari-m\Downloads\osfstorage-archive
+C:\Users\byari-m\Desktop\CRAFTY_DATA\finlandCut
+C:\Users\byari-m\Desktop\CRAFTY_DATA\CRAFTY-EU-Upscaled-finland-eu-Region

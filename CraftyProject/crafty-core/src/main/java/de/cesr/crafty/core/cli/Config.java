@@ -35,14 +35,13 @@ public class Config {
 	public String project_path = "";
 	public String scenario = "";
 
-	//
-	public List<Integer> simulation_year_range;
+
 
 	public String metadata_directory = "";
 	public String baseline_path = "";
 	public String capitals_directory = "";
 	public String gis_path = "";
-	public List<String> land_control_directories = null;
+	public List<MaskConfig> mask = null;
 	public String cell_behaviour_parameters_directory = "";
 	public String shock_maps_directory = "";
 	public String aft_production_parameters_directory = "";
@@ -71,16 +70,11 @@ public class Config {
 	public String cell_selection = "rank";
 	public long random_seed = 1L;
 	public double participating_cell_fraction = 0.03;
-	/**
-	 * Number of deterministic competition batches evaluated per simulation tick.
-	 * Regional supply and marginal utility are refreshed after every batch, allowing
-	 * later batches to respond to land-use changes made by earlier batches. Values
-	 * must be at least one; increasing this value changes decision feedback frequency,
-	 * not the number of participating cells.
-	 */
 	public int marginal_utility_calculations_per_tick = 5;
 	public double land_abandonment_fraction = 0.02;
 	public double unmanaged_cell_takeover_fraction = 0.8;
+	/** Require raw competitor utility above zero for both unmanaged takeovers and owned-cell competition. */
+	public boolean require_positive_competitor_utility = true;
 	public boolean use_relative_marginal_utility = true;
 
 	// Output Configurati
@@ -89,9 +83,8 @@ public class Config {
 	public boolean generate_output_files = true;
 	/** Write annual adjacency- and patch-based AFT fragmentation metrics. */
 	public boolean generate_land_fragmentation_output = false;
-	public boolean generate_chart_plots_png = false;
+	public boolean generate_chart_plots_png = true;
 	public boolean generate_map_output_files = true;
-	public boolean generate_forced_mask_outputs = false;
 
 	public int map_output_frequency = 10;
 	public boolean track_changes = false;
@@ -131,9 +124,9 @@ public class Config {
 
 	String str() {
 		return "Config [" + "\n" + "|-> project_path=" + project_path + "\n" + "|-> scenario=" + scenario + "\n"
-				+ "|-> simulation_year_range=" + simulation_year_range + "\n" + "|-> metadata_directory=" + metadata_directory + "\n"
+				+"\n" + "|-> metadata_directory=" + metadata_directory + "\n"
 				+ "|-> baseline_path=" + baseline_path + "\n" + "|-> capitals_directory=" + capitals_directory + "\n"
-				+ "|-> land_control_directories=" + land_control_directories + "\n"
+				+ "|-> mask=" + mask + "\n"
 				+ "|-> cell_behaviour_parameters_directory=" + cell_behaviour_parameters_directory + "\n"
 				+ "|-> aft_production_parameters_directory=" + aft_production_parameters_directory + "\n"
 				+ "|-> aft_behaviour_parameters_directory=" + aft_behaviour_parameters_directory + "\n"
@@ -154,6 +147,7 @@ public class Config {
 				+ "|-> marginal_utility_calculations_per_tick=" + marginal_utility_calculations_per_tick + "\n"
 				+ "|-> land_abandonment_fraction=" + land_abandonment_fraction + "\n"
 				+ "|-> unmanaged_cell_takeover_fraction=" + unmanaged_cell_takeover_fraction + "\n"
+				+ "|-> require_positive_competitor_utility=" + require_positive_competitor_utility + "\n"
 				+ "|-> output_folder_name=" + output_folder_name + "\n" + "|-> output_path=" + output_path + "\n"
 				+ "|-> generate_output_files=" + generate_output_files + "\n"
 				+ "|-> generate_land_fragmentation_output=" + generate_land_fragmentation_output + "\n"
@@ -163,6 +157,8 @@ public class Config {
 				+ "|-> track_changes=" + track_changes + "\n" + "|-> export_logger=" + export_logger + "\n"
 				+ "|-> logger_info=" + logger_info + "\n" + "|-> logger_warn=" + logger_warn + "\n"
 				+ "|-> logger_trace=" + logger_trace + "\n" + "|-> map_output_years=" + map_output_years + "\n"
+				+ "|-> institution_policy_multiplier=" + institution_policy_multiplier + "\n"
+				+ "|-> llm_decision_samples=" + llm_decision_samples + "\n"
 				+ "|-> comments=" + comments + "\n" + "] \n\n";
 	}
 
@@ -171,13 +167,38 @@ public class Config {
 	public double cell_behaviour_logistic_steepness = 7;
 	// institutions
 	public String institutions_directory = "";
+	/** Global strength of all institutions' applied policy effects; finite and non-negative. */
+	public double institution_policy_multiplier = 1.0;
+
+	public double institutionPolicyMultiplier() {
+		if (!Double.isFinite(institution_policy_multiplier) || institution_policy_multiplier < 0) {
+			throw new IllegalArgumentException("institution_policy_multiplier must be finite and non-negative");
+		}
+		return institution_policy_multiplier;
+	}
+
 	public String external_variable_values_directory = "";
 	public String llm_model_name = "gpt-4.1-nano";
+	/** Independent parallel samples per institution decision; one preserves legacy behavior. */
+	public int llm_decision_samples = 1;
+
+	public int llmDecisionSamples() {
+		if (llm_decision_samples < 1) {
+			throw new IllegalArgumentException("llm_decision_samples must be at least one");
+		}
+		return llm_decision_samples;
+	}
+
+	// OpenAI only: null omits the parameter and preserves the API default.
+	public Double llm_temperature = null;
+	public String llm_reasoning_effort = null;
 	public String llm_api_key = "";
 	public String llm_provider = "";
 	public boolean use_cell_level_taxes = false;
 //	 Only when CRAFTY coupled with PLUM
 	public boolean coupled_with_plum = false;
+	public String coupling_config_path = "";
+	public boolean wait_for_plum_done = false;
 	public String plum_calibration_path = "";
 	public String plum_output_path = "";
 	public String service_commodity_mapping_path = "";

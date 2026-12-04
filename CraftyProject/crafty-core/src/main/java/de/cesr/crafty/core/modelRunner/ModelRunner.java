@@ -10,11 +10,13 @@ import org.apache.logging.log4j.LogManager;
 
 import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.cli.CustomLogger;
+import de.cesr.crafty.core.crafty.Cell;
 import de.cesr.crafty.core.dataLoader.afts.AFTsLoader;
 import de.cesr.crafty.core.dataLoader.land.CellsLoader;
 import de.cesr.crafty.core.dataLoader.serivces.ServiceSet;
 import de.cesr.crafty.core.output.Listener;
 import de.cesr.crafty.core.output.Tracker;
+import de.cesr.crafty.core.output.ChartPlotUpdater;
 import de.cesr.crafty.core.updaters.AftsUpdater;
 import de.cesr.crafty.core.updaters.CapitalUpdater;
 import de.cesr.crafty.core.updaters.Capital_Degradation_Updater;
@@ -25,9 +27,10 @@ import de.cesr.crafty.core.updaters.RegionsModelRunnerUpdater;
 import de.cesr.crafty.core.updaters.ServicesUpdater;
 import de.cesr.crafty.core.updaters.SupplyUpdater;
 import de.cesr.crafty.core.updaters.Timestep;
+import de.cesr.crafty.core.utils.analysis.LandscapeFragmentationListener;
 import de.cesr.crafty.core.utils.file.PathTools;
 import de.cesr.crafty.core.utils.graphics.ChartExporter;
-import de.cesr.crafty.core.utils.analysis.LandscapeFragmentationListener;
+
 /**
  * Main CRAFTY model runner.
  *
@@ -133,14 +136,17 @@ public class ModelRunner extends AbstractModelRunner {
 			getScheduled().add(new LandscapeFragmentationListener());
 		}
 		getScheduled().add(new Tracker());
+		getScheduled().add(new ChartPlotUpdater());
 		getScheduled().add(regionsModelRunnerUpdater);
 		getScheduled().add(new Timestep());
 	}
 
 	public void initialzeRun() {
 
-		PathTools.writeFile(ConfigLoader.config.output_folder_name + File.separator + "config.txt",
-				Listener.exportConfigurationFile(), false);
+		if (ConfigLoader.config.generate_output_files) {
+			PathTools.writeFile(ConfigLoader.config.output_folder_name + File.separator + "config.txt",
+					Listener.exportConfigurationFile(), false);
+		}
 		if (ConfigLoader.config.initial_demand_supply_equilibrium) {
 			prepareInitialState();
 			InitialDSEquilibriumManager.demandEquilibrium();
@@ -167,6 +173,9 @@ public class ModelRunner extends AbstractModelRunner {
 	 */
 	@Override
 	public void step() {
+		if (Timestep.getTick() > 0) {
+			CellsLoader.hashCell.values().forEach(Cell::OwnerLifeCounterIncrement);
+		}
 		if (!initialStatePrepared) {
 			super.step();
 			return;
@@ -209,6 +218,7 @@ public class ModelRunner extends AbstractModelRunner {
 
 			ChartExporter.createAndSaveChartAsPNG(Listener.compositionAftHash, hashColors, Timestep.getStartYear(),
 					"LandUseTrends", path + File.separator + "Land_use_trends");
+			Tracker.exportSupplyCharts(path, hashColors);
 		}
 	}
 

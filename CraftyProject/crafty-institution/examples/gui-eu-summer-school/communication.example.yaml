@@ -1,0 +1,16 @@
+# Copy to communication.yaml beside institutions.yaml for an LLM version of this scenario.
+communication:
+  enabled: true
+  negotiation:
+    max_rounds: 3
+    convergence:
+      compare: policy_values_only
+      stop_if_unchanged: true
+      detect_oscillation: true
+    on_nonconvergence: last_completed_round
+    max_messages_per_institution_per_round: 3
+  connections:
+    - from: german_resilience_institution
+      to: german_supply_institution
+    - from: german_supply_institution
+      to: german_resilience_institution

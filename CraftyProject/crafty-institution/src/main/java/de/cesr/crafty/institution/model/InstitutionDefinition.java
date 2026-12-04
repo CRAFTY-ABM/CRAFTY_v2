@@ -8,7 +8,7 @@ import java.util.Map;
 
 public record InstitutionDefinition(String id, String name, String description, ActivationSchedule schedule,
 		SpatialScope scope, BudgetDefinition budget, List<TargetReference> targets,
-		Map<String, PolicyDefinition> policies, DecisionEngineDefinition decisionEngine) {
+		Map<String, PolicyDefinition> policies, DecisionEngineDefinition decisionEngine, double strength) {
 	public InstitutionDefinition {
 		id = Identifiers.normalize(id);
 		if (name == null || name.isBlank()) {
@@ -18,6 +18,9 @@ public record InstitutionDefinition(String id, String name, String description, 
 		description = description == null ? "" : description.trim();
 		if (schedule == null || scope == null || budget == null || decisionEngine == null) {
 			throw new IllegalArgumentException("Institution schedule, scope, budget and decision engine are required");
+		}
+		if (!Double.isFinite(strength) || strength < 0) {
+			throw new IllegalArgumentException("Institution strength must be finite and non-negative");
 		}
 		targets = List.copyOf(targets);
 		Map<String, PolicyDefinition> copy = new LinkedHashMap<>();

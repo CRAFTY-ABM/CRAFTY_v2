@@ -10,9 +10,11 @@ import de.cesr.crafty.core.dataLoader.land.CellsLoader;
 import de.cesr.crafty.core.updaters.Timestep;
 import de.cesr.crafty.core.utils.non_java_code_controller.External_variables_Manager_manager;
 import de.cesr.crafty.institution.model.EffectType;
+import de.cesr.crafty.institution.model.NormalizationType;
 import de.cesr.crafty.institution.model.SpatialScope;
 import de.cesr.crafty.institution.model.TargetDefinition;
 import de.cesr.crafty.institution.runtime.CraftyCellServiceValueProvider;
+import de.cesr.crafty.institution.runtime.CraftyServiceDemandProvider;
 import de.cesr.crafty.institution.runtime.ObservationBaselines;
 import de.cesr.crafty.institution.runtime.TargetObservation;
 import de.cesr.crafty.institution.runtime.TargetObserver;
@@ -33,9 +35,12 @@ public final class LlmTargetState {
 
 	private double annualValueInParadigm;
 	private Map<Integer, Double> historyInParadigm = new LinkedHashMap<>();
+	private double baselineValue = Double.NaN;
+	private double baselineValueInParadigm = Double.NaN;
 	private final ObservationBaselines observationBaselines = new ObservationBaselines();
 	private final TargetObserver targetObserver = new TargetObserver(this::resolveCells,
-			new CraftyCellServiceValueProvider(), External_variables_Manager_manager::getExternal_variables,
+			new CraftyCellServiceValueProvider(), new CraftyServiceDemandProvider(),
+			External_variables_Manager_manager::getExternal_variables,
 			observationBaselines);
 	private final TargetDefinition commonDefinition;
 
@@ -62,6 +67,8 @@ public final class LlmTargetState {
 				new SpatialScope(SpatialScope.Type.ALL_CELLS, ""));
 		TargetObservation inParadigm = targetObserver.observe(definition,
 				new SpatialScope(SpatialScope.Type.PARADIGM, paradigm.getName()));
+		if (!Double.isFinite(baselineValue)) baselineValue = global.baselineValue();
+		if (!Double.isFinite(baselineValueInParadigm)) baselineValueInParadigm = inParadigm.baselineValue();
 		annualValue = global.normalizedValue();
 		annualValueInParadigm = inParadigm.normalizedValue();
 		history.put(Timestep.getCurrentYear() - 1, annualValue);
@@ -69,12 +76,13 @@ public final class LlmTargetState {
 	}
 
 	public void initializeObservationBaselines() {
-		if (commonDefinition.observations().stream().noneMatch(element -> element.type() == EffectType.SERVICE)) {
-			return;
-		}
 		TargetDefinition definition = definition();
-		targetObserver.observe(definition, new SpatialScope(SpatialScope.Type.ALL_CELLS, ""));
-		targetObserver.observe(definition, new SpatialScope(SpatialScope.Type.PARADIGM, paradigm.getName()));
+		TargetObservation global = targetObserver.observe(definition,
+				new SpatialScope(SpatialScope.Type.ALL_CELLS, ""));
+		TargetObservation inParadigm = targetObserver.observe(definition,
+				new SpatialScope(SpatialScope.Type.PARADIGM, paradigm.getName()));
+		baselineValue = global.baselineValue();
+		baselineValueInParadigm = inParadigm.baselineValue();
 	}
 
 	private TargetDefinition definition() {
@@ -82,8 +90,11 @@ public final class LlmTargetState {
 	}
 
 	private static String display(de.cesr.crafty.institution.model.EffectType type) {
-		return type == de.cesr.crafty.institution.model.EffectType.AFT ? "AFT"
-				: type.name().charAt(0) + type.name().substring(1).toLowerCase();
+		return switch (type) {
+		case AFT -> "AFT";
+		case SERVICE_GAP -> "ServiceGap";
+		default -> type.name().charAt(0) + type.name().substring(1).toLowerCase();
+		};
 	}
 
 	private Collection<de.cesr.crafty.core.crafty.Cell> resolveCells(SpatialScope scope) {
@@ -105,6 +116,19 @@ public final class LlmTargetState {
 
 	public String getType() {
 		return type;
+	}
+
+	public EffectType getObservationType() {
+		return commonDefinition.observations().get(0).type();
+	}
+
+	/** How the observed value is represented in the LLM prompt. */
+	public NormalizationType getNormalization() {
+		return commonDefinition.normalization();
+	}
+
+	public double getBaselineValue(boolean regional) {
+		return regional ? baselineValueInParadigm : baselineValue;
 	}
 
 	public Map<String, Double> getCraftyElem() {

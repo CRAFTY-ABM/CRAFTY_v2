@@ -9,7 +9,11 @@ public final class ObservationBaselines {
 	private final Map<Key, Double> values = new ConcurrentHashMap<>();
 
 	public double getOrRecord(String targetId, SpatialScope scope, double rawValue) {
-		return values.computeIfAbsent(new Key(targetId, scope.type(), scope.name()), ignored -> rawValue);
+		Key key = new Key(targetId, scope.type(), scope.name());
+		if (!Double.isFinite(rawValue)) {
+			return values.getOrDefault(key, Double.NaN);
+		}
+		return values.computeIfAbsent(key, ignored -> rawValue);
 	}
 
 	public void clear() {

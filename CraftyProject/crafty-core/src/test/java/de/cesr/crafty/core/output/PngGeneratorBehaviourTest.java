@@ -81,4 +81,12 @@ class PngGeneratorBehaviourTest {
 		assertThrows(IllegalArgumentException.class,
 				() -> PngGenerator.handler.buildSingleRequests(List.of("behaviour:not_a_parameter")));
 	}
+
+	@Test
+	void forcedMaskIsAcceptedOnlyAsASingleMap() {
+		var request = PngGenerator.handler.buildSingleRequests(List.of("forced_mask")).get(0);
+		assertEquals("forced_mask", request.outputName);
+		assertThrows(IllegalArgumentException.class,
+				() -> PngGenerator.handler.buildDualRequests(List.of(List.of("forced_mask", "service:Carbon"))));
+	}
 }

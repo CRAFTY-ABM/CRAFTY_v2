@@ -10,6 +10,8 @@ public final class InstitutionOrchestrator {
 	private final DecisionSchedule schedule;
 	private final DecisionMode mode;
 	private final Map<String, MutablePolicyState> states = new LinkedHashMap<>();
+	private boolean lastStepDue;
+	private boolean lastStepRecorded;
 
 	public InstitutionOrchestrator(InstitutionDecisionEngine engine, DecisionSchedule schedule, DecisionMode mode,
 			Map<String, Double> initialEffectiveValues) {
@@ -37,6 +39,8 @@ public final class InstitutionOrchestrator {
 		validateDecision(decision, due);
 
 		boolean record = due && decision.accepted();
+		lastStepDue = due;
+		lastStepRecorded = record;
 		Map<String, Double> current = new LinkedHashMap<>();
 		Map<String, Double> effective = new LinkedHashMap<>();
 		states.forEach((id, state) -> {
@@ -60,10 +64,32 @@ public final class InstitutionOrchestrator {
 		return new OrchestrationResult(record, current, effective, decision.rawOutput());
 	}
 
+	public synchronized boolean lastStepDue() { return lastStepDue; }
+
 	public Map<String, PolicyStateSnapshot> snapshots() {
 		Map<String, PolicyStateSnapshot> result = new LinkedHashMap<>();
 		states.forEach((id, state) -> result.put(id, state.snapshot()));
 		return Map.copyOf(result);
+	}
+
+	/** Replace the most recent accepted change before CRAFTY applies it. */
+	public synchronized void replaceLastDecision(Map<String, Double> replacement) {
+		if (!lastStepDue) throw new IllegalStateException("No scheduled decision to replace");
+		if (!replacement.keySet().equals(states.keySet())) {
+			throw new IllegalArgumentException("Replacement must contain every policy");
+		}
+		states.forEach((id, state) -> {
+			double value = replacement.get(id);
+			if (!Double.isFinite(value)) {
+				throw new IllegalStateException("Invalid replacement for " + id);
+			}
+			state.effectiveValue += value - state.currentDecision;
+			state.currentDecision = value;
+			if (lastStepRecorded) state.decisionHistory.set(state.decisionHistory.size() - 1, value);
+			else state.decisionHistory.add(value);
+			state.effectiveHistory.set(state.effectiveHistory.size() - 1, state.effectiveValue);
+		});
+		lastStepRecorded = true;
 	}
 
 	private void validateDecision(InstitutionDecision decision, boolean due) {

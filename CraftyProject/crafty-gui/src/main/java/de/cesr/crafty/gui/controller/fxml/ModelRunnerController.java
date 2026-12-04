@@ -10,6 +10,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -89,10 +91,11 @@ public class ModelRunnerController {
 	RadioButton[] radioColor;
 	NewWindow colorbox = new NewWindow();
 
-	private boolean startRunin = true;
 	private static final CustomLogger LOGGER = new CustomLogger(ModelRunnerController.class);
 
 	private static final long TARGET_PERIOD_MS = 40; // 25 FPS ≈ 40 ms
+	private boolean resetPending;
+	private final AtomicBoolean stopRequested = new AtomicBoolean();
 
 	private ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(r -> {
 		Thread t = new Thread(r, "simulation-worker");
@@ -123,20 +126,30 @@ public class ModelRunnerController {
 	}
 
 	protected void scheduleNextStep(long delayMs) {
-		System.out.println("scheduleNextStep: " + delayMs);
-		worker.schedule(this::runOneStep, delayMs, TimeUnit.MILLISECONDS);
+		if (stopRequested.get() || worker.isShutdown()) return;
+		try {
+			worker.schedule(this::runOneStep, delayMs, TimeUnit.MILLISECONDS);
+		} catch (RejectedExecutionException e) {
+			if (!stopRequested.get()) throw e;
+		}
 	}
 
 	/** runs on the worker thread – *never* on FX thread */
 	private void runOneStep() {
+		if (stopRequested.get() || Thread.currentThread().isInterrupted()) return;
 		/* 1) END-CONDITION ------------------------------------------- */
 		if (Timestep.getCurrentYear() > Timestep.getEndtYear()) {
 			ModelRunner.exportChartsPlots();
+			if (stopRequested.get()) return;
 			System.out.println("------------------------------   End Simulation   ------------------------------");
-			if (ConfigLoader.config.generate_output_files) {
-				Platform.runLater(this::displayRunAsOutput);
-			}
 			worker.shutdownNow();
+			Platform.runLater(() -> {
+				if (stopRequested.get()) return;
+				MapStatisticsPane.setSimulationRunning(false);
+				TabPaneController tabs = TabPaneController.getInstance();
+				if (tabs != null) tabs.setSimulationRunning(false);
+				if (ConfigLoader.config.generate_output_files) displayRunAsOutput();
+			});
 			return;
 		}
 
@@ -146,7 +159,9 @@ public class ModelRunnerController {
 		if (shouldRunInstitutions()) {
 			Institutes_Set.stepPolicies();
 		}
+		if (stopRequested.get() || Thread.currentThread().isInterrupted()) return;
 		MainHeadless.runner.step();
+		if (stopRequested.get() || Thread.currentThread().isInterrupted()) return;
 		Targets_Set.recordTargetsValues();
 
 		long simTime = (System.nanoTime() - start) / 1_000_000; // ms
@@ -154,8 +169,11 @@ public class ModelRunnerController {
 		/* 3) RENDER – gui ---------------------- */
 		CountDownLatch uiDone = new CountDownLatch(1);
 		Platform.runLater(() -> {
-			renderStep(); // update gui
-			uiDone.countDown();
+			try {
+				if (!stopRequested.get()) renderStep(); // update gui
+			} finally {
+				uiDone.countDown();
+			}
 		});
 
 		try {
@@ -164,6 +182,7 @@ public class ModelRunnerController {
 			Thread.currentThread().interrupt();
 			return;
 		}
+		if (stopRequested.get()) return;
 
 		if (shouldPauseAfterStep()) {
 			Platform.runLater(this::showRunPauseDialog);
@@ -256,9 +275,11 @@ public class ModelRunnerController {
 		}
 		SimulationPlotsController.refreshAll();
 		MapStatisticsPane.refresh(CellsCanvas.getColorType());
-		InstitutionDashboardController.refreshAll();
-		TargetsPlotController.updateAll();
-		PolicyPlotsController.refreshAll();
+		if (!Institutes_Set.getInstitutes().isEmpty()) {
+			InstitutionDashboardController.refreshAll();
+			TargetsPlotController.updateAll();
+			PolicyPlotsController.refreshAll();
+		}
 	}
 
 	private void map_synchronisation() {
@@ -302,26 +323,35 @@ public class ModelRunnerController {
 
 	@FXML
 	public void run() {
+		TabPaneController tabs = TabPaneController.getInstance();
+		if (tabs != null && tabs.isSimulationRunning()) return;
+		if (tabs != null && !tabs.confirmPendingConfigurationBeforeRun()) return;
+		if (tabs != null && TabPaneController.getInstance() != tabs) {
+			TabPaneController.getInstance().runSimulation();
+			return;
+		}
+		if (!simulationFolderName()) return;
+		System.out.println("#######  " + ConfigLoader.config.output_folder_name);
+		try {
+			MainHeadless.runner.initialzeRun();
+		} catch (RuntimeException e) {
+			new Alert(Alert.AlertType.ERROR, "Could not initialize simulation: " + e.getMessage()).showAndWait();
+			return;
+		}
 		run.setDisable(true);
-		simulationFolderName();
-		
-		System.out.println("#######  "+ConfigLoader.config.output_folder_name);
-		
-
-		if (startRunin || !ConfigLoader.config.generate_output_files) {
-			InitialDSEquilibriumManager.demandEquilibrium();
-			worker = Executors.newSingleThreadScheduledExecutor(r -> {
-				Thread t = new Thread(r, "simulation-worker");
-				t.setDaemon(true);
-				return t;
-			});
-			MapStatisticsPane.setSimulationRunning(true);
-			onRunStarted();
-			if (shouldPauseBeforeFirstStep()) {
-				showRunPauseDialog();
-			} else {
-				scheduleNextStep(0);
-			}
+		stopRequested.set(false);
+		worker = Executors.newSingleThreadScheduledExecutor(r -> {
+			Thread t = new Thread(r, "simulation-worker");
+			t.setDaemon(true);
+			return t;
+		});
+		MapStatisticsPane.setSimulationRunning(true);
+		if (tabs != null) tabs.setSimulationRunning(true);
+		onRunStarted();
+		if (shouldPauseBeforeFirstStep()) {
+			showRunPauseDialog();
+		} else {
+			scheduleNextStep(0);
 		}
 	}
 	protected void onRunStarted() {
@@ -329,50 +359,87 @@ public class ModelRunnerController {
 
 	@FXML
 	public void stop() {
-		MapStatisticsPane.setSimulationRunning(false);
-		System.out.println("0. worker.shutdown();");
-		worker.shutdown();
+		if (resetPending) return;
+		resetPending = true;
+		stopRequested.set(true);
+		LOGGER.info("Simulation stop requested at year " + Timestep.getCurrentYear());
+		ScheduledExecutorService stoppingWorker = worker;
+		stoppingWorker.shutdownNow();
 		try {
-			// 2 - block the *calling* thread until the worker finishes, max 5 s
-			if (!worker.awaitTermination(3, TimeUnit.SECONDS)) {
-				// (optional) give up and interrupt whatever is still running
-
-				worker.shutdownNow();
+			stop.setDisable(true);
+			stop.setText("Stopping...");
+			TabPaneController currentTabs = TabPaneController.getInstance();
+			if (currentTabs != null) {
+				currentTabs.setSimulationRunning(true);
+				currentTabs.setWorkspaceBusy(true);
 			}
-		} catch (InterruptedException ie) {
-			worker.shutdownNow();
-			Thread.currentThread().interrupt();
+		} finally {
+			finishStopAfterWorker(stoppingWorker);
 		}
+	}
 
-		Platform.runLater(() -> {
-			Timestep.setCurrentYear(Timestep.getStartYear());
-			Timestep.setTick(0);
-			Institutes_Set.resetRuntimeState();
-			// reloadBaseline
-//			Path baselinePath = PathTools.fileFilter(PathTools.asFolder("worlds"), "Baseline_map").iterator().next();
-//			CsvProcessors.processCSV(baselinePath, CsvKind.BASELINE);
-			MainHeadless.runner.start();
-			run.setDisable(false);
-			tickTxt.setText(String.valueOf(Timestep.getStartYear()));
-			if (hasLocalCharts()) {
-				gridPaneLinnChart.getChildren().clear();
-				lineChart.clear();
-				initilaseChart(lineChart);
-				int j = 0, k = 0;
-				for (int m = 0; m < lineChart.size(); m++) {
-					gridPaneLinnChart.add(lineChart.get(m), j++, k);
-					if (j % 3 == 0) {
-						k++;
-						j = 0;
+	private void finishStopAfterWorker(ScheduledExecutorService stoppingWorker) {
+		Thread.ofVirtual().name("simulation-stop").start(() -> {
+			try {
+				while (!stoppingWorker.awaitTermination(1, TimeUnit.SECONDS)) { }
+				CountDownLatch pendingUi = new CountDownLatch(1);
+				Platform.runLater(pendingUi::countDown);
+				pendingUi.await();
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			}
+			RuntimeException resetFailure = null;
+			try {
+				Timestep.setCurrentYear(Timestep.getStartYear());
+				Timestep.setTick(0);
+				Institutes_Set.resetRuntimeState();
+				MainHeadless.runner.start();
+			} catch (RuntimeException e) {
+				resetFailure = e;
+			}
+			RuntimeException failure = resetFailure;
+			Platform.runLater(() -> {
+			try {
+				if (failure != null) throw failure;
+				run.setDisable(false);
+				tickTxt.setText(String.valueOf(Timestep.getStartYear()));
+				if (hasLocalCharts()) {
+					gridPaneLinnChart.getChildren().clear();
+					lineChart.clear();
+					initilaseChart(lineChart);
+					int j = 0, k = 0;
+					for (int m = 0; m < lineChart.size(); m++) {
+						gridPaneLinnChart.add(lineChart.get(m), j++, k);
+						if (j % 3 == 0) {
+							k++;
+							j = 0;
+						}
 					}
 				}
+				SimulationPlotsController.resetAll();
+				InstitutionDashboardController.refreshAll();
+				Targets_Set.resetTargetsValues();
+				TargetsPlotController.resetAll();
+				PolicyPlotsController.resetAll();
+			} catch (RuntimeException e) {
+				new Alert(Alert.AlertType.ERROR, "Could not reset simulation: " + e.getMessage()).showAndWait();
+			} finally {
+				MapStatisticsPane.setSimulationRunning(false);
+				try {
+					onSimulationReset();
+				} finally {
+					TabPaneController tabs = TabPaneController.getInstance();
+					if (tabs != null) {
+						tabs.setSimulationRunning(false);
+						tabs.setWorkspaceBusy(false);
+					}
+					stop.setDisable(false);
+					stop.setText("Stop & Reset");
+					resetPending = false;
+				}
 			}
-			SimulationPlotsController.resetAll();
-			InstitutionDashboardController.refreshAll();
-			Targets_Set.resetTargetsValues();
-			TargetsPlotController.resetAll();
-			PolicyPlotsController.resetAll();
-			onSimulationReset();
+			});
 		});
 	}
 
@@ -419,11 +486,10 @@ public class ModelRunnerController {
 		LineChartTools.labelcolor(l);
 	}
 
-	Alert simulationFolderName() {
+	boolean simulationFolderName() {
 		if (!ConfigLoader.config.generate_output_files) {
-			return null;
+			return true;
 		}
-		ConfigLoader.config.generate_map_output_files = true;
 		Listener.initializeListExportingYearsMap();
 		Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
 		alert.setHeaderText("Enter an output folder name");
@@ -431,7 +497,10 @@ public class ModelRunnerController {
 		cofiguration = cofiguration + " \n " + "Additional comments:\n";
 		TextField textField = new TextField();
 		textField.setPromptText("Output folder name (leave blank to use the default)");
-		Text txt = new Text(ProjectLoader.getProjectPath() + PathTools.asFolder("output") + ProjectLoader.getScenario()
+		String outputRoot = ConfigLoader.config.output_path == null || ConfigLoader.config.output_path.isBlank()
+				? ProjectLoader.getProjectPath() + PathTools.asFolder("output")
+				: ConfigLoader.config.output_path + File.separator;
+		Text txt = new Text(outputRoot + ProjectLoader.getScenario()
 				+ File.separator + "...");
 		TextArea textArea = new TextArea();
 		textArea.setText(cofiguration);
@@ -441,18 +510,16 @@ public class ModelRunnerController {
 		Window window = alert.getDialogPane().getScene().getWindow();
 		((Stage) window).setAlwaysOnTop(true);
 
-		alert.showAndWait().ifPresent(response -> {
-			if (response == ButtonType.OK) {
-				Listener.outputfolderPath(null, textField.getText());
-				PathTools.writeFile(ConfigLoader.config.output_folder_name + File.separator + "readme.txt",
-						textArea.getText(), false);
-				startRunin = true;
-			} else if (response == ButtonType.CANCEL) {
-				startRunin = false;
-				stop();
-			}
-		});
-		return alert;
+		ButtonType response = alert.showAndWait().orElse(ButtonType.CANCEL);
+		if (response == ButtonType.OK) {
+			Listener.outputfolderPath(ConfigLoader.config.output_path == null
+					|| ConfigLoader.config.output_path.isBlank() ? null : ConfigLoader.config.output_path,
+					textField.getText());
+			PathTools.writeFile(ConfigLoader.config.output_folder_name + File.separator + "readme.txt",
+					textArea.getText(), false);
+			return true;
+		}
+		return false;
 	}
 
 }

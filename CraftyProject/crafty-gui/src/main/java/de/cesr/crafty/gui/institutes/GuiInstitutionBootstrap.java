@@ -1,6 +1,7 @@
 package de.cesr.crafty.gui.institutes;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,12 +26,14 @@ public final class GuiInstitutionBootstrap {
 	}
 
 	public static synchronized void initialize() {
-		if (ConfigLoader.config != null) {
-			ConfigLoader.config.use_cell_level_taxes = true;
-		}
 		Path targetsFile = first("targets.yaml");
 		Path institutionsFile = first("institutions.yaml");
 		if (targetsFile == null && institutionsFile == null) {
+			if (ConfigLoader.config != null && ConfigLoader.config.institutions_directory != null
+					&& !ConfigLoader.config.institutions_directory.isBlank()) {
+				throw new IllegalStateException("No institution YAML files found in "
+						+ ConfigLoader.config.institutions_directory);
+			}
 			LOGGER.warn("No institution configuration was found. Institutions were not initialized.");
 			setState(new InstitutionConfiguration(1, Map.of(), Map.of()));
 			return;
@@ -41,6 +44,9 @@ public final class GuiInstitutionBootstrap {
 		}
 		try {
 			setState(CanonicalInstitutionYamlLoader.load(targetsFile, institutionsFile));
+			if (ConfigLoader.config != null) {
+				ConfigLoader.config.use_cell_level_taxes = true;
+			}
 			LOGGER.info("Loaded institution configuration from " + institutionsFile);
 		} catch (IOException | IllegalArgumentException exception) {
 			throw new IllegalStateException("Could not initialize GUI institutions", exception);
@@ -97,6 +103,11 @@ public final class GuiInstitutionBootstrap {
 	}
 
 	private static Path first(String fileName) {
+		String configured = ConfigLoader.config == null ? null : ConfigLoader.config.institutions_directory;
+		if (configured != null && !configured.isBlank()) {
+			Path candidate = Path.of(configured).resolve(fileName);
+			return Files.isRegularFile(candidate) ? candidate : null;
+		}
 		ArrayList<Path> matches = PathTools.fileFilter(PathTools.asFolder("institutes"), fileName);
 		return matches == null || matches.isEmpty() ? null : matches.getFirst();
 	}

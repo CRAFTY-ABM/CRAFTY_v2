@@ -148,7 +148,33 @@ Conceptually:
 - a **subsidy** makes producing a service more attractive
 - a **tax** makes producing a service less attractive
 
-Exact scaling depends on your runner’s policy formulation (often interacting with gaps and calibration factors).
+In uncoupled runs with cell-level taxes enabled, one effective service policy unit adds the
+same utility coefficient as a 1% increase in the service's current regional demand. The
+effective value includes the decision, policy effect weight, institution strength and
+`institution_policy_multiplier`. A positive value is a subsidy and a negative value is a tax.
+For positive demand with relative marginal utility and no per-cell averaging, the service
+coefficient is `weight * (relative demand-supply gap + 0.01 * effective policy value)`.
+The same demand and per-cell normalization used by marginal utility also applies to the
+policy term. At zero or negative demand, the service policy term is zero because a percentage
+of demand cannot provide a positive reference scale. The service policy scale no longer
+depends on the first-year gap; existing service policy values may therefore need retuning.
+
+The ordinary service marginal term penalizes surplus only when `Penalise_Oversupply` is
+enabled for that service. Otherwise it is clipped at zero, while a positive policy term
+continues to apply. Other services, AFT productivity, and competition affect land-use outcomes,
+so a policy unit does not guarantee an exact supply level. Coupled PLUM competition uses its
+own utility provider.
+
+An AFT policy uses a common regional per-cell utility unit. At the start of each year,
+CRAFTY computes, for each cell with an interacting owner, the sum across services of the
+absolute utility contributions from a 1% demand gap, using that owner's current
+productivity. It averages these sums across those cells; each effective AFT policy unit
+adds this common average to the targeted AFT's utility on an eligible cell. The reference
+uses service weights and the same normalization as service policy, does not include policy
+bonuses, and remains fixed during that model year. If no interacting cells or no positive
+reference contributions exist, the AFT policy effect is zero. The reference can change with
+land use and service inputs in subsequent years. Existing AFT policy values may need retuning.
+With all applicable policy adjustments zero, the ordinary demand-supply utility is used.
 
 ### 5.2 Cell-level policy effects
 

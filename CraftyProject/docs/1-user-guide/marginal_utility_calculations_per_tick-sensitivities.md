@@ -7,6 +7,10 @@ reassessed during land competition within a simulation year. A larger value allo
 to respond to supply changes made earlier in the same year. The expected effect is a smoother adjustment of
 service supply to changing demand.
 
+After each competition batch, CRAFTY recalculates owner utilities and the regional utility range using the
+updated marginal utilities. The next batch therefore compares owners and competitors against the same marginal
+utility values, whether or not the run is coupled with PLUM.
+
 This sensitivity analysis tests values from 1 to 12 for the SSP126 scenario. All other model settings and input
 data are held constant. The comparison covers all 20 services in the aggregate model output.
 

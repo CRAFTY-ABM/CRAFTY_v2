@@ -10,7 +10,6 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
 import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.cli.CustomLogger;
@@ -23,6 +22,9 @@ import de.cesr.crafty.institution.model.InstitutionConfiguration;
 import de.cesr.crafty.institution.model.DecisionEngineType;
 import de.cesr.crafty.institution.model.InstitutionDefinition;
 import de.cesr.crafty.institution.model.SpatialScope;
+import de.cesr.crafty.institution.communication.CommunicationConfig;
+import de.cesr.crafty.institution.communication.NegotiationManager;
+import de.cesr.crafty.core.updaters.Timestep;
 
 public final class ParadigmRuntimeSet implements AutoCloseable {
 	private static final CustomLogger LOGGER = new CustomLogger(ParadigmRuntimeSet.class);
@@ -31,9 +33,10 @@ public final class ParadigmRuntimeSet implements AutoCloseable {
 	public static ConcurrentHashMap<String, ParadigmRuntime> paradigms = new ConcurrentHashMap<>();
 
 	private ExecutorService llmExecutor;
+	private CommunicationConfig communication = CommunicationConfig.disabled();
 
 	@Override
-	public void close() throws Exception {
+	public void close() {
 		if (llmExecutor != null) {
 			llmExecutor.shutdown();
 		}
@@ -42,6 +45,7 @@ public final class ParadigmRuntimeSet implements AutoCloseable {
 	public void setup(InstitutionConfiguration configuration) {
 		java.util.Objects.requireNonNull(configuration, "configuration");
 		paradigms.clear();
+		communication = configuration.communication();
 		boolean needsSpatialMapping = configuration.institutions().values().stream()
 				.filter(definition -> definition.decisionEngine().type() == DecisionEngineType.LLM)
 				.anyMatch(definition -> definition.scope().type() != SpatialScope.Type.ALL_CELLS);
@@ -98,14 +102,23 @@ public final class ParadigmRuntimeSet implements AutoCloseable {
 
 		// Step 2: slow LLM calls, parallel
 		List<CompletableFuture<Void>> llmTasks = currentParadigms.stream()
-				.map(paradigm -> CompletableFuture.runAsync(paradigm::step2_connectLLMs, llmExecutor)
-						.orTimeout(5, TimeUnit.MINUTES)).toList();
+				.map(paradigm -> CompletableFuture.runAsync(paradigm::step2_connectLLMs, llmExecutor)).toList();
 
-		// Barrier: wait until all LLM responses are finished
+		// Do not time out only the future: that leaves workers running and races the next tick.
+		// Provider clients govern request timeouts; all decision workers must finish before applying policies.
 		try {
 			CompletableFuture.allOf(llmTasks.toArray(new CompletableFuture[0])).join();
 		} catch (CompletionException e) {
-			LOGGER.error("At least one LLM call failed. Policies were not applied..." + e);
+			throw new IllegalStateException("LLM decision collection failed; policies were not applied", e);
+		}
+		if (communication.enabled()) {
+			List<LlmInstitutionRuntime> due = currentParadigms.stream()
+					.flatMap(paradigm -> paradigm.getInstitutes().values().stream())
+					.filter(LlmInstitutionRuntime::decisionDue).toList();
+			if (!due.isEmpty()) {
+				new NegotiationManager(communication).run(Timestep.getCurrentYear(), due,
+						Paths.get(ConfigLoader.config.output_folder_name, "LLM_outputs", "communication"));
+			}
 		}
 
 		// Step 3: fast, sequential, only after all LLMs responded

@@ -73,6 +73,7 @@ package "shared model" #EAF7EA {
     schedule: ActivationSchedule
     scope: SpatialScope
     budget: BudgetDefinition
+    strength: double
     targets: List<TargetReference>
     policies: Map<PolicyDefinition>
     decisionEngine: DecisionEngineDefinition

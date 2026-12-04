@@ -48,6 +48,7 @@ public final class DeterministicRandom {
         public static final int GIVE_IN_THRESHOLD = 11;
         public static final int COMPETITION_BATCH_ORDER = 12;
         public static final int FORCED_MASK_COMPETITOR_PICK = 13;
+        public static final int INITIAL_OWNER_AGE = 14;
 
         private Process() {
         }

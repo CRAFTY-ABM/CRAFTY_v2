@@ -7,6 +7,10 @@ import java.awt.*;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.text.DecimalFormat;
 import java.util.*;
 import java.util.List;
@@ -58,6 +62,17 @@ public final class ChartExporter {
                                                String chartTitle,
                                                String pngPath) {
 
+        createAndSaveChartAsPNG(hashData, hashColors, startYear, chartTitle, pngPath, false);
+    }
+
+    /** Optionally order the legend from highest to lowest final recorded value. */
+    public static void createAndSaveChartAsPNG(Map<String, ArrayList<Double>> hashData,
+                                               Map<String, String> hashColors,
+                                               int startYear,
+                                               String chartTitle,
+                                               String pngPath,
+                                               boolean sortLegendByFinalValue) {
+
         if (hashData == null || hashData.isEmpty()) {
             return;
         }
@@ -66,14 +81,31 @@ public final class ChartExporter {
         int width = 800;
         int height = 600;
 
-        Layout layout = Layout.compute(hashData, hashColors, startYear, chartTitle, width, height);
+        Layout layout = Layout.compute(hashData, hashColors, startYear, chartTitle, width, height,
+                sortLegendByFinalValue);
 
         try {
             if (ConfigLoader.config != null && ConfigLoader.config.generate_chart_plots_png) {
                 File out = new File(pngPath + ".PNG");
                 ensureParentDir(out);
                 BufferedImage img = renderToImage(layout);
-                ImageIO.write(img, "png", out);
+                // Replace only after encoding succeeds, preserving the previous year's
+                // image if rendering/writing fails or the process stops mid-write.
+                Path target = out.toPath().toAbsolutePath();
+                Path temporary = Files.createTempFile(target.getParent(), ".chart-", ".tmp");
+                try {
+                    if (!ImageIO.write(img, "png", temporary.toFile())) {
+                        throw new java.io.IOException("No PNG writer available");
+                    }
+                    try {
+                        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
+                                StandardCopyOption.REPLACE_EXISTING);
+                    } catch (AtomicMoveNotSupportedException e) {
+                        Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally {
+                    Files.deleteIfExists(temporary);
+                }
             }
 
         } catch (Exception e) {
@@ -196,14 +228,14 @@ public final class ChartExporter {
         int rowsPerCol = Math.max(1, l.plotH / rowH);
 
         int maxLabelW = 0;
-        for (String name : l.seriesOrder) {
+        for (String name : l.legendOrder) {
             maxLabelW = Math.max(maxLabelW, fm.stringWidth(name));
         }
 
         int colW = lineLen + 8 + maxLabelW + colGap;
 
-        for (int i = 0; i < l.seriesOrder.size(); i++) {
-            String name = l.seriesOrder.get(i);
+        for (int i = 0; i < l.legendOrder.size(); i++) {
+            String name = l.legendOrder.get(i);
 
             int col = i / rowsPerCol;
             int row = i % rowsPerCol;
@@ -259,6 +291,7 @@ public final class ChartExporter {
         final List<Double> yTicks;
 
         final List<String> seriesOrder;
+        final List<String> legendOrder;
         final Map<String, List<Point>> seriesPoints;
         final Map<String, Color> seriesColor;
 
@@ -301,6 +334,7 @@ public final class ChartExporter {
             this.yTicks = yTicks;
 
             this.seriesOrder = seriesOrder;
+            this.legendOrder = new ArrayList<>(seriesOrder);
             this.seriesPoints = seriesPoints;
             this.seriesColor = seriesColor;
         }
@@ -322,7 +356,8 @@ public final class ChartExporter {
                               int startYear,
                               String title,
                               int width,
-                              int height) {
+                              int height,
+                              boolean sortLegendByFinalValue) {
 
             // stable order for repeatability
             List<String> names = new ArrayList<>(data.keySet());
@@ -382,6 +417,17 @@ public final class ChartExporter {
 
             Layout l = new Layout(width, height, title, startYear, maxLen, yMax, xMinYear, xMaxYear,
                     xTicks, yTicks, names, seriesPoints, seriesColor, rightMargin);
+            if (sortLegendByFinalValue) {
+                final int finalIndex = maxLen - 1;
+                l.legendOrder.sort(Comparator.<String>comparingDouble(name -> {
+                    List<Double> values = data.get(name);
+                    if (values == null || finalIndex < 0 || values.size() <= finalIndex) {
+                        return Double.NEGATIVE_INFINITY;
+                    }
+                    Double value = values.get(finalIndex);
+                    return value != null && Double.isFinite(value) ? value : Double.NEGATIVE_INFINITY;
+                }).reversed().thenComparing(Comparator.naturalOrder()));
+            }
 
             // colors
             Color[] palette = defaultPalette();

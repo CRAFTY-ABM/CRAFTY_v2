@@ -77,8 +77,9 @@ public class RegionalModelRunner {
 	private ConcurrentHashMap<String, Double> marginal = new ConcurrentHashMap<>();
 	private ConcurrentHashMap<Integer, ConcurrentHashMap<String, Double>> distributionMean = new ConcurrentHashMap<>();
 
-	Map<String, Double> initial_service_gaps = new ConcurrentHashMap<>();
-	Map<String, Double> initialutilityAverage = new ConcurrentHashMap<>();
+	private static final double SERVICE_POLICY_GAP_UNIT = 0.01;
+	private final Map<String, Double> servicePolicyUnit = new ConcurrentHashMap<>();
+	private double landPolicyUnit;
 
 	double score;
 	private double maxUtility, minUtility;
@@ -107,9 +108,9 @@ public class RegionalModelRunner {
 		try (var t = profiler.section("compute Marginal")) {
 			computeMarginal();
 		}
-		try (var t = profiler.section("initialise cell-level policy calibration")) {
-			if (ConfigLoader.config.use_cell_level_taxes) {
-				intializeForTaxesUse();
+		try (var t = profiler.section("compute regional land policy unit")) {
+			if (ConfigLoader.config.use_cell_level_taxes && !ConfigLoader.config.coupled_with_plum) {
+				computeLandPolicyUnit();
 			}
 		}
 		try (var t = profiler.section("utilitytyForAll")) {
@@ -160,6 +161,16 @@ public class RegionalModelRunner {
 
 	private void utilitytyForAll() {
 		final var cells = R.getCells(); // ConcurrentHashMap<?, Cell>
+		if (ConfigLoader.config.coupled_with_plum) {
+			CompetitionUtilityProvider provider = Competitiveness.getCoupledUtilityProvider();
+			if (provider == null) {
+				throw new IllegalStateException("Coupled competition utility provider was not installed");
+			}
+			provider.refresh(cells.values());
+			cells.forEach(100_000, (k, c) ->
+					c.setCurrentUtility(Competitiveness.utility(c, c.getOwner(), this)));
+			return;
+		}
 		if (!ConfigLoader.config.use_cell_level_taxes) {
 			// Snapshot services once
 			final List<String> servicesList = ServiceSet.getServicesList();
@@ -173,13 +184,15 @@ public class RegionalModelRunner {
 	}
 
 	private double ownerUtility(Cell c) {
-		return ServiceSet.getServicesList().stream()
-				.mapToDouble(serviceName -> (c.getServicesTax().getOrDefault(serviceName, 1d)
-						* (initial_service_gaps.get(serviceName)) + getMarginal().get(serviceName))
-						* c.productivity(c.getOwner(), serviceName))
-				.sum()
-				+ c.getLandTax().getOrDefault(c.getOwnerName(), 0d)
-						* (initialutilityAverage.getOrDefault(c.getOwnerName(), 1d));
+		Aft owner = c.getOwner();
+		if (owner == null || !owner.isInteract()) {
+			return 0d;
+		}
+		double utility = 0d;
+		for (String serviceName : ServiceSet.getServicesList()) {
+			utility += serviceUtilityCoefficient(c, serviceName) * c.productivity(owner, serviceName);
+		}
+		return utility + landPolicyAdjustment(c, owner);
 	}
 
 	private double[] buildUtilityCoeff(String[] services) {
@@ -207,19 +220,32 @@ public class RegionalModelRunner {
 		return u;
 	}
 
-	private void intializeForTaxesUse() {
-		if (Timestep.getCurrentYear() < Timestep.getStartYear() + 2) {
-			ServiceSet.getServicesList().forEach(serviceName -> {
-				initial_service_gaps.put(serviceName, Math.abs(ServicesUpdater.getGaps().get(R.getName())
-						.get(serviceName).getOrDefault(Timestep.getStartYear() + 1, 1d)));
-			});
+	/** Coefficient shared by owner and candidate utility for the current marginal snapshot. */
+	double serviceUtilityCoefficient(Cell cell, String serviceName) {
+		return getMarginal().get(serviceName) + cell.getServicesTax().getOrDefault(serviceName, 0d)
+				* servicePolicyUnit.getOrDefault(serviceName, 0d);
+	}
 
-			AFTsLoader.getAftHash().keySet().forEach(aftName -> {
-				initialutilityAverage.put(aftName,
-						Math.abs(distributionMean.getOrDefault(Timestep.getStartYear() + 1, new ConcurrentHashMap<>())
-								.getOrDefault(aftName, 1d)));
-			});
+	/** One common per-cell policy unit, recalculated once at the start of each year. */
+	private void computeLandPolicyUnit() {
+		double total = 0d;
+		long count = 0;
+		List<String> services = ServiceSet.getServicesList();
+		for (Cell cell : DeterministicAggregation.cellsInStableOrder(R.getCells().values())) {
+			Aft owner = cell.getOwner();
+			if (owner == null || !owner.isInteract()) {
+				continue;
+			}
+			for (String service : services) {
+				total += Math.abs(servicePolicyUnit.getOrDefault(service, 0d) * cell.productivity(owner, service));
+			}
+			count++;
 		}
+		landPolicyUnit = count == 0 ? 0d : total / count;
+	}
+
+	double landPolicyAdjustment(Cell cell, Aft aft) {
+		return cell.getLandTax().getOrDefault(aft.getLabel(), 0d) * landPolicyUnit;
 	}
 
 	private void computeDistributionMean() {
@@ -276,6 +302,16 @@ public class RegionalModelRunner {
 				marg = serviceDemand != 0 ? marg / serviceDemand : marg;
 			}
 			getMarginal().put(serviceName, marg);
+			// One effective policy unit has the same coefficient as a 1% demand gap.
+			// With nonpositive demand that percentage has no meaning, so its effect is zero.
+			double policyUnit = serviceDemand > 0 ? SERVICE_POLICY_GAP_UNIT * serviceDemand * serviceWeight : 0d;
+			if (ConfigLoader.config.averaged_residual_demand_per_cell) {
+				policyUnit /= R.getCells().size();
+			}
+			if (ConfigLoader.config.use_relative_marginal_utility && serviceDemand > 0) {
+				policyUnit /= serviceDemand;
+			}
+			servicePolicyUnit.put(serviceName, policyUnit);
 		});
 	}
 
@@ -361,6 +397,13 @@ public class RegionalModelRunner {
 
 	}
 
+	/**
+	 * Evaluates competition in deterministic batches. All cells inside a batch see
+	 * the same pre-batch ownership state; decisions are applied only after the batch
+	 * evaluation barrier. Supply and marginal utility are then updated before the
+	 * next batch. Consequently, {@code marginal_utility_calculations_per_tick}
+	 * controls within-tick feedback resolution rather than participation volume.
+	 */
 	private void competition() {
 		List<Cell> seed = SeedUpdater.selectSeed(this, R.getCells(), ConfigLoader.config.participating_cell_fraction,
 				true, DeterministicRandom.Process.CELL_SELECTION_COMPETITION);
@@ -373,6 +416,11 @@ public class RegionalModelRunner {
 				.forEach(c -> uniqueCells.put(DeterministicRandom.stableCellKey(c), c));
 		if (uniqueCells.isEmpty()) {
 			return;
+		}
+		if (ConfigLoader.config.coupled_with_plum) {
+			// Give-up and unmanaged takeover may have changed owners since the first utility pass.
+			utilitytyForAll();
+			computeMaxMinUtility();
 		}
 
 		List<List<Cell>> subsubsets = Utils.splitIntoSubsetsDeterministic(uniqueCells.values(),
@@ -405,6 +453,9 @@ public class RegionalModelRunner {
 			after.forEach(
 					(key, value) -> getRegionalSupply().merge(key, value - before.getOrDefault(key, 0.0), Double::sum));
 			computeMarginal();
+			// The next batch compares candidates and owners against the same updated marginal snapshot.
+			utilitytyForAll();
+			computeMaxMinUtility();
 		});
 	}
 
@@ -437,9 +488,6 @@ public class RegionalModelRunner {
 		final ConcurrentHashMap<String, Cell> cells = R.getCells();
 		cells.forEach(150_000, (id, c) -> {
 			c.calculateCurrentProductivity();
-			if (Timestep.getTick() > 0) {
-				c.OwnerLifeCounterIncrement();
-			}
 		});
 
 	}

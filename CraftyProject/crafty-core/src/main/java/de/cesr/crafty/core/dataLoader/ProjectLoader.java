@@ -100,13 +100,23 @@ public final class ProjectLoader {
 		
 	}
 
+	/** Refresh cached metadata paths after GUI input paths have changed. */
+	public static void refreshMetadata() {
+		fillefAllMetaDataFilesAreFound();
+		initialSenarios();
+		setScenario(ConfigLoader.config.scenario);
+	}
+
 	static void initialSenarios() {
 
 		Map<String, List<String>> hash = CsvProcessors.ReadAsaHash(scenarioMetaData);
 		setScenariosList(hash.get("Name"));
-		if(ConfigLoader.config.scenario == null || ConfigLoader.config.scenario.isEmpty() || !scenariosList.contains(ConfigLoader.config.scenario)) {
-			LOGGER.warn("Scenario not specified or not found in the metadata. Defaulting to the first scenario.");
+		if (ConfigLoader.config.scenario == null || ConfigLoader.config.scenario.isBlank()) {
+			LOGGER.warn("Scenario not specified. Defaulting to the first scenario.");
 			ConfigLoader.config.scenario = scenariosList.get(0);
+		} else if (!scenariosList.contains(ConfigLoader.config.scenario)) {
+			throw LOGGER.fatalException("Requested scenario '" + ConfigLoader.config.scenario
+					+ "' was not found in " + scenarioMetaData + ". Available scenarios: " + scenariosList);
 		}
 		for (String scenario : scenariosList) {
 			try {

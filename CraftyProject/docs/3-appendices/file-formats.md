@@ -234,7 +234,7 @@ Always follow the loader expected format for your build.
 
 ### 10.1  One file per year (common in your dataset)
 Example filename:
-- `Urban_Mask_SSP126_Year_2020.csv`
+- `Mask_Year_2020.csv` (a scenario name in the filename is optional)
 
 Typical structure:
 ```text
@@ -244,6 +244,8 @@ X,Y,Year_2020
 ```
 
 ### 10.3 Restriction matrices
+Keep restriction CSVs in the same scenario or `default` directory as the mask layers. A general `Restrictions.csv` applies to all years; a filename such as `Restrictions_2030.csv` overrides it for that year.
+
 Matrix table:
 - rows = current owner
 - cols = competitor owner

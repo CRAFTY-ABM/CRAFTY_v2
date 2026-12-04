@@ -19,7 +19,6 @@
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<maven.compiler.release>22</maven.compiler.release>
 		<javafx.version>24.0.1</javafx.version>
-		<javafx.platform>win</javafx.platform>
 		<javafx.maven.plugin.version>0.0.8</javafx.maven.plugin.version>
 		<maven.shade.plugin.version>3.5.1</maven.shade.plugin.version>
 	</properties>
@@ -149,6 +148,11 @@
 			<artifactId>crafty-core</artifactId>
 			<version>0.0.1-SNAPSHOT</version>
 		</dependency>
+		<dependency>
+			<groupId>de.cesr</groupId>
+			<artifactId>crafty-institution</artifactId>
+			<version>0.0.1-SNAPSHOT</version>
+		</dependency>
 
 		<!-- JavaFX -->
 		<dependency>
@@ -181,7 +185,7 @@
 		<dependency>
 			<groupId>eu.hansolo.fx</groupId>
 			<artifactId>charts</artifactId>
-			<version>21.0.25</version>
+			<version>21.0.21</version>
 			<exclusions>
 				<exclusion>
 					<groupId>org.openjfx</groupId>
@@ -263,6 +267,12 @@
 			<groupId>org.apache.commons</groupId>
 			<artifactId>commons-lang3</artifactId>
 			<version>3.18.0</version>   <!-- or the latest release -->
+		</dependency>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter</artifactId>
+			<version>5.11.0</version>
+			<scope>test</scope>
 		</dependency>
 
 	</dependencies>

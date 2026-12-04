@@ -65,8 +65,11 @@ baseline_path: "/path/to/worlds/Baseline_map.csv"
 capitals_directory: "/path/to/worlds/capitals/ssp126"
 
 institutions_directory: "/path/to/institutions"
-land_control_directories:
-  - "/path/to/worlds/LandUseControl/Water/ssp126"
+mask:
+  - name: Water
+    isforced: false
+    priority: 1
+    directoryPath: "/path/to/worlds/LandUseControl/Water/ssp126"
 ```
 
 ---

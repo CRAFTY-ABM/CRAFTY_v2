@@ -1,92 +1,158 @@
 package de.cesr.crafty.core.dataLoader.land;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
+import java.util.List;
 
-import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import de.cesr.crafty.core.cli.Config;
+import de.cesr.crafty.core.cli.ConfigLoader;
+import de.cesr.crafty.core.cli.MaskConfig;
+import de.cesr.crafty.core.dataLoader.ProjectLoader;
+
 class MaskLoaderTest {
+	@TempDir Path tmp;
+	private final Config originalConfig = ConfigLoader.config;
+	private Path originalProject;
+	private String originalScenario;
+	private boolean projectChanged;
 
-	@TempDir
-	Path tmp;
+	private void project(Path root, String scenario) throws Exception {
+		Field path = ProjectLoader.class.getDeclaredField("projectPath");
+		Field selected = ProjectLoader.class.getDeclaredField("scenario");
+		path.setAccessible(true);
+		selected.setAccessible(true);
+		originalProject = (Path) path.get(null);
+		originalScenario = (String) selected.get(null);
+		projectChanged = true;
+		path.set(null, root);
+		selected.set(null, scenario);
+	}
 
-	@BeforeEach
-	void resetMetadata() {
-		MaskLoader.mask_metadata = new LinkedHashMap<>();
-		MaskLoader.restriction_paths = new LinkedHashMap<>();
-		MaskLoader.scenario_restriction_paths = new LinkedHashMap<>();
-		MaskLoader.default_restriction_paths = new LinkedHashMap<>();
+	@AfterEach
+	void restore() throws Exception {
+		ConfigLoader.config = originalConfig;
+		if (projectChanged) {
+			Field path = ProjectLoader.class.getDeclaredField("projectPath");
+			Field selected = ProjectLoader.class.getDeclaredField("scenario");
+			path.setAccessible(true);
+			selected.setAccessible(true);
+			path.set(null, originalProject);
+			selected.set(null, originalScenario);
+		}
+	}
+
+	private static MaskConfig entry(String name, boolean forced, int priority, Path directory) {
+		MaskConfig mask = new MaskConfig();
+		mask.name = name;
+		mask.isforced = forced;
+		mask.priority = priority;
+		mask.directoryPath = directory.toString();
+		return mask;
 	}
 
 	@Test
-	void restrictionDiscoveryUsesYearThenScenarioThenDefaultAcrossBothLayouts() throws Exception {
-		Path maskRoot = Files.createDirectories(tmp.resolve("Urban"));
-		Path scenarioDirectory = Files.createDirectories(maskRoot.resolve("Baseline"));
-		Path rootYear = Files.writeString(maskRoot.resolve("Urban_Restriction_2030.csv"), "root year");
-		Path selectedYear = Files.writeString(scenarioDirectory.resolve("Restriction_2030.csv"), "scenario year");
-		Path scenario = Files.writeString(scenarioDirectory.resolve("Urban_Restriction.csv"), "scenario");
-		Path defaultFile = Files.writeString(maskRoot.resolve("default_Urban_Restriction.csv"), "default");
-		Path sibling = Files.createDirectories(maskRoot.resolve("Other"));
-		Files.writeString(sibling.resolve("Restriction_2040.csv"), "must not be discovered");
-
-		MaskLoader.RestrictionFiles files = MaskLoader.discoverRestrictionFiles(maskRoot, scenarioDirectory,
-				"Baseline");
-		MaskLoader.restriction_paths.put("Urban", files.yearly());
-		MaskLoader.scenario_restriction_paths.put("Urban", files.scenario());
-		MaskLoader.default_restriction_paths.put("Urban", files.defaultFile());
-
-		assertEquals(selectedYear, MaskLoader.resolveRestrictionPath("Urban", 2030));
-		assertEquals(scenario, MaskLoader.resolveRestrictionPath("Urban", 2040));
-		assertEquals(defaultFile, files.defaultFile());
-		assertFalse(files.yearly().containsValue(rootYear));
-		assertFalse(files.yearly().containsKey(2040));
-		MaskLoader.scenario_restriction_paths.remove("Urban");
-		assertEquals(defaultFile, MaskLoader.resolveRestrictionPath("Urban", 2040));
+	void missingConfiguredDirectoryStopsTheRun() throws Exception {
+		project(tmp, "scenarioA");
+		Path missing = tmp.resolve("missing-urban-mask");
+		Config cfg = new Config();
+		cfg.mask = List.of(entry("Urban", true, 1, missing));
+		ConfigLoader.config = cfg;
+		IllegalStateException failure = assertThrows(IllegalStateException.class, MaskLoader::initialize);
+		assertTrue(failure.getMessage().contains("Urban"));
+		assertTrue(failure.getMessage().contains(missing.toString()));
 	}
 
 	@Test
-	void rootScenarioNamedFileIsUsedBeforeDefaultWhenScenarioDirectoryIsAbsent() throws Exception {
-		Path maskRoot = Files.createDirectories(tmp.resolve("Water"));
-		Path scenario = Files.writeString(maskRoot.resolve("Baseline_Water_Restriction.csv"), "scenario");
-		Path defaultFile = Files.writeString(maskRoot.resolve("default_Water_Restriction.csv"), "default");
-
-		MaskLoader.RestrictionFiles files = MaskLoader.discoverRestrictionFiles(maskRoot, maskRoot, "Baseline");
-		MaskLoader.restriction_paths.put("Water", files.yearly());
-		MaskLoader.scenario_restriction_paths.put("Water", files.scenario());
-		MaskLoader.default_restriction_paths.put("Water", files.defaultFile());
-
-		assertEquals(scenario, MaskLoader.resolveRestrictionPath("Water", 2030));
-		assertEquals(defaultFile, files.defaultFile());
+	void missingAutomaticallyDiscoveredLandUseControlContinuesWithoutMasks() throws Exception {
+		project(tmp, "scenarioA");
+		ConfigLoader.config = new Config();
+		assertDoesNotThrow(MaskLoader::initialize);
+		assertTrue(MaskLoader.orderedMetadata().isEmpty());
 	}
 
 	@Test
-	void loadMetadataReadsForcedFlagsAndUsesRowOrderWhenPriorityIsMissing() throws Exception {
-		Path metadata = tmp.resolve("LandUseControl-metadata.csv");
-		Files.writeString(metadata, "name,isForced,Priority\n" + "Urban,TRUE,1\n" + "Water,1,\n"
-				+ "Protected,FALSE,9\n");
-
-		assertTrue(MaskLoader.loadMetadata(metadata));
+	void yamlMasksUseDirectDirectoriesAndOwnRestrictions() throws Exception {
+		Path urban = Files.createDirectories(tmp.resolve("unrelated-name"));
+		Path pa = Files.createDirectories(tmp.resolve("PA"));
+		Path urbanMask = Files.writeString(urban.resolve("Mask_Year_2020.csv"), "X,Y,Year_2020\n1,1,1\n");
+		Path urbanRestriction = Files.writeString(urban.resolve("Restriction.csv"), "restriction");
+		Path yearRestriction = Files.writeString(urban.resolve("Restriction_2030.csv"), "restriction");
+		Path paMask = Files.writeString(pa.resolve("Mask_Year_2020.csv"), "X,Y,Year_2020\n");
+		Path paRestriction = Files.writeString(pa.resolve("default_Restrictions.csv"), "restriction");
+		Config cfg = new Config();
+		cfg.mask = List.of(entry("Urban", true, 2, urban), entry("Protected", false, 1, pa));
+		ConfigLoader.config = cfg;
+		MaskLoader.initialize();
+		assertEquals(List.of("Protected", "Urban"), MaskLoader.orderedMetadata().stream().map(MaskMetadata::name).toList());
 		assertTrue(MaskLoader.metadata("urban").forced());
-		assertTrue(MaskLoader.metadata("Water").forced());
-		assertFalse(MaskLoader.metadata("Protected").forced());
-		assertEquals(2, MaskLoader.metadata("Water").priority(), "second metadata row supplies fallback priority 2");
-		assertEquals("Urban", MaskLoader.orderedMetadata().get(0).name());
-		assertEquals("Water", MaskLoader.orderedMetadata().get(1).name());
+		assertEquals(urbanMask, MaskLoader.mask_paths.get("Urban").get(2020));
+		assertEquals(paMask, MaskLoader.mask_paths.get("Protected").get(2020));
+		assertEquals(yearRestriction, MaskLoader.resolveRestrictionPath("Urban", 2030));
+		assertEquals(urbanRestriction, MaskLoader.resolveRestrictionPath("Urban", 2040));
+		assertEquals(paRestriction, MaskLoader.resolveRestrictionPath("Protected", 2040));
 	}
 
 	@Test
-	void loadMetadataRejectsMissingRequiredColumns() throws Exception {
-		Path metadata = tmp.resolve("LandUseControl-metadata.csv");
-		Files.writeString(metadata, "name,Priority\nUrban,1\n");
+	void automaticDiscoveryChoosesScenarioThenDefaultWithoutMetadataCsv() throws Exception {
+		project(tmp, "scenarioA");
+		Path root = Files.createDirectories(tmp.resolve("worlds/LandUseControl"));
+		Path a = Files.createDirectories(root.resolve("A/default"));
+		Path aScenario = Files.createDirectories(root.resolve("A/scenarioA"));
+		Path b = Files.createDirectories(root.resolve("B/default"));
+		Files.writeString(a.resolve("Mask_Year_2020.csv"), "X,Y,Year_2020\n");
+		Path selectedMask = Files.writeString(aScenario.resolve("Mask_Year_2025.csv"), "X,Y,Year_2025\n");
+		Path selectedRestriction = Files.writeString(aScenario.resolve("Restrictions.csv"), "restriction");
+		Path fallbackMask = Files.writeString(b.resolve("Mask_Year_2020.csv"), "X,Y,Year_2020\n");
+		Path fallbackRestriction = Files.writeString(b.resolve("Restrictions.csv"), "restriction");
+		ConfigLoader.config = new Config();
+		MaskLoader.initialize();
+		assertEquals(selectedMask, MaskLoader.mask_paths.get("A").get(2025));
+		assertFalse(MaskLoader.mask_paths.get("A").containsKey(2020));
+		assertEquals(selectedRestriction, MaskLoader.resolveRestrictionPath("A", 2025));
+		assertEquals(fallbackMask, MaskLoader.mask_paths.get("B").get(2020));
+		assertEquals(fallbackRestriction, MaskLoader.resolveRestrictionPath("B", 2020));
+		assertTrue(MaskLoader.metadata("A").forced());
+		assertEquals(List.of("A", "B"), MaskLoader.orderedMetadata().stream().map(MaskMetadata::name).toList());
+	}
 
-		assertFalse(MaskLoader.loadMetadata(metadata));
-		assertTrue(MaskLoader.mask_metadata.isEmpty());
+	@Test
+	void relativeYamlDirectoryResolvesAgainstProject() throws Exception {
+		project(tmp, "scenarioA");
+		Path directory = Files.createDirectories(tmp.resolve("inputs/urban"));
+		Path layer = Files.writeString(directory.resolve("Mask_Year_2020.csv"), "X,Y,Year_2020\n");
+		Config cfg = new Config();
+		cfg.mask = List.of(entry("Urban", true, 1, Path.of("inputs/urban")));
+		ConfigLoader.config = cfg;
+		MaskLoader.initialize();
+		assertEquals(layer, MaskLoader.mask_paths.get("Urban").get(2020));
+	}
+
+	@Test
+	void automaticDiscoveryAlsoAcceptsSingularWorldFolder() throws Exception {
+		project(tmp, "scenarioA");
+		Path directory = Files.createDirectories(tmp.resolve("world/LandUseControl/PA/default"));
+		Path layer = Files.writeString(directory.resolve("Mask_Year_2020.csv"), "X,Y,Year_2020\n");
+		ConfigLoader.config = new Config();
+		MaskLoader.initialize();
+		assertEquals(layer, MaskLoader.mask_paths.get("PA").get(2020));
+	}
+
+	@Test
+	void explicitEmptyMaskListDisablesAutomaticDiscovery() throws Exception {
+		project(tmp, "scenarioA");
+		Path folder = Files.createDirectories(tmp.resolve("world/LandUseControl/A/default"));
+		Files.writeString(folder.resolve("Mask_Year_2020.csv"), "X,Y,Year_2020\n");
+		Config cfg = new Config();
+		cfg.mask = List.of();
+		ConfigLoader.config = cfg;
+		MaskLoader.initialize();
+		assertTrue(MaskLoader.orderedMetadata().isEmpty());
 	}
 }

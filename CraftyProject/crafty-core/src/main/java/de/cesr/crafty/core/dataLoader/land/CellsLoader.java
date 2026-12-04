@@ -2,6 +2,7 @@ package de.cesr.crafty.core.dataLoader.land;
 
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
@@ -9,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.cli.CustomLogger;
+import de.cesr.crafty.core.crafty.Aft;
 import de.cesr.crafty.core.crafty.Cell;
 import de.cesr.crafty.core.crafty.Region;
 import de.cesr.crafty.core.dataLoader.ProjectLoader;
@@ -16,7 +18,9 @@ import de.cesr.crafty.core.dataLoader.CsvKind;
 import de.cesr.crafty.core.dataLoader.CsvProcessors;
 import de.cesr.crafty.core.dataLoader.afts.AFTsLoader;
 import de.cesr.crafty.core.dataLoader.serivces.ServiceSet;
+import de.cesr.crafty.core.updaters.Timestep;
 import de.cesr.crafty.core.utils.file.PathTools;
+import de.cesr.crafty.core.utils.general.DeterministicRandom;
 
 /**
  * Loads the spatial cell grid (baseline land use) and prepares region partitions for the simulation.
@@ -66,6 +70,7 @@ public class CellsLoader {
 		}
 		LOGGER.info("baseline_path  = " + ConfigLoader.config.baseline_path);
 		CsvProcessors.processCSV(Paths.get(ConfigLoader.config.baseline_path), CsvKind.BASELINE);
+		initializeOwnerLifeCounters(hashCell.values(), ConfigLoader.config.random_seed, Timestep.getStartYear());
 		AFTsLoader.hashAgentNbr();
 
 		new GisLoader().loadGisData();
@@ -75,6 +80,20 @@ public class CellsLoader {
 		nbrOfCells = hashCell.size();
 		System.out.println("hashCell.size() = " + nbrOfCells);
 		initialMaxMinXY();
+	}
+
+	static void initializeOwnerLifeCounters(Collection<Cell> cells, long runSeed, int startYear) {
+		for (Cell cell : cells) {
+			Aft owner = cell.getOwner();
+			if (owner == null || owner.getMin_life_cycle() <= 0) {
+				continue;
+			}
+			int initialAge = DeterministicRandom.randomInt(runSeed, startYear,
+					DeterministicRandom.Process.INITIAL_OWNER_AGE,
+					DeterministicRandom.stableCellKey(cell),
+					DeterministicRandom.stableAftId(owner.getLabel()), 0, owner.getMin_life_cycle());
+			cell.setOwnerLifeCounter(initialAge);
+		}
 	}
 
 	private static void initialMaxMinXY() {

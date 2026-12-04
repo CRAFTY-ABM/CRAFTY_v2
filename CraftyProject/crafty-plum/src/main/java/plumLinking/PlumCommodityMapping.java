@@ -45,7 +45,7 @@ public class PlumCommodityMapping {
 	}
 
 	public void initialize() {
-		allpaths = PathTools.findAllFilePaths(Paths.get(ConfigLoader.config.plumOutPutPath));
+		allpaths = PathTools.findAllFilePaths(Paths.get(ConfigLoader.config.plum_output_path));
 		Eu_countries();
 		FilterHash.put("Country", new HashSet<>(countryLongToShortName.keySet()));
 		staticFilesinitialisation();

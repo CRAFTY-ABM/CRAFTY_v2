@@ -9,6 +9,7 @@ import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.crafty.Cell;
 import de.cesr.crafty.core.crafty.CellBehaviour;
 import de.cesr.crafty.core.dataLoader.land.CellsLoader;
+import de.cesr.crafty.core.dataLoader.land.MaskLoader;
 import de.cesr.crafty.core.dataLoader.serivces.ServiceSet;
 import de.cesr.crafty.core.updaters.CapitalUpdater;
 import de.cesr.crafty.core.updaters.CellBehaviourUpdater;
@@ -87,19 +88,32 @@ public class PngGenerator {
 	public static MapPngSpecHandler handler = new MapPngSpecHandler(registry);
 
 	public static void generatePNGs() {
+		if (ConfigLoader.config.map_png == null || !ConfigLoader.config.map_png.enabled) {
+			return;
+		}
 		String outDir = PathTools.makeDirectory(ConfigLoader.config.output_folder_name + File.separator + "MapsPlots");
 
 		List<MapPngSpecHandler.SingleMapRequest> singles = handler
 				.buildSingleRequests(ConfigLoader.config.map_png.single_value);
 
 		if (!singles.isEmpty()) {
-			String singlespath = PathTools.makeDirectory(outDir + File.separator + "singles_value_maps");
+			String singlespath = null;
 			for (MapPngSpecHandler.SingleMapRequest req : singles) {
-				if (!req.outputName.equalsIgnoreCase("owner")) {
+				if (req.value.spec.type == MapPngSpecHandler.ValueType.FORCED_MASK) {
+					var masks = MaskLoader.orderedMetadata();
+					if (!masks.isEmpty()) {
+						MapPngExporter.exportMaskMapAsPng(
+								new File(PathTools.makeDirectory(outDir + File.separator + "masks")),
+								CellsLoader.hashCell, masks);
+					}
+				} else if (req.value.spec.type == MapPngSpecHandler.ValueType.OWNER) {
+					MapPngExporter.exportOwnerMapAsPng(new File(outDir), CellsLoader.hashCell, "AFTs_maps");
+				} else {
+					if (singlespath == null) {
+						singlespath = PathTools.makeDirectory(outDir + File.separator + "singles_value_maps");
+					}
 					MapPngExporter.exportNumericCellMapAsPng(new File(singlespath), CellsLoader.hashCell,
 							req.outputName, req.value.doubleExtractor);
-				} else {
-					MapPngExporter.exportOwnerMapAsPng(new File(outDir), CellsLoader.hashCell, "AFTs_maps");
 				}
 			}
 		}

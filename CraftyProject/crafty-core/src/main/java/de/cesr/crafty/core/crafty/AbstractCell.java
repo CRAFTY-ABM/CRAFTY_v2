@@ -42,7 +42,7 @@ public abstract class AbstractCell {
 	private Aft owner;
 	protected String color = "#848484";
 	private String maskType;
-	private int OwnerLifeCounter = 1;
+	private int OwnerLifeCounter = 0;
 
 	private long sID;
 	private double score;

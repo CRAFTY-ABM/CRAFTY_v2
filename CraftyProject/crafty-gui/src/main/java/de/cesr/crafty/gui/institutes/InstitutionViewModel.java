@@ -19,7 +19,8 @@ public final class InstitutionViewModel {
 		this.targets = new LinkedHashMap<>(targets);
 		this.policies = new LinkedHashMap<>();
 		definition.policies().values().forEach(policy ->
-				this.policies.put(policy.name(), new PolicyViewModel(policy, definition.scope())));
+				this.policies.put(policy.name(),
+						new PolicyViewModel(policy, definition.scope(), definition.strength())));
 	}
 
 	public InstitutionDefinition getDefinition() {

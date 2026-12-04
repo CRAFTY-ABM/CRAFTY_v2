@@ -161,9 +161,15 @@ Typical uses:
 - test “urban mask” variants
 
 ```yaml
-land_control_directories:
-  - "/path/to/LandUseControl/UrbanMask/ssp126"
-  - "/path/to/LandUseControl/ProtectedAreas/all"
+mask:
+  - name: UrbanMask
+    isforced: true
+    priority: 1
+    directoryPath: "/path/to/LandUseControl/UrbanMask/ssp126"
+  - name: ProtectedAreas
+    isforced: false
+    priority: 2
+    directoryPath: "/path/to/LandUseControl/ProtectedAreas/default"
 ```
 
 ---

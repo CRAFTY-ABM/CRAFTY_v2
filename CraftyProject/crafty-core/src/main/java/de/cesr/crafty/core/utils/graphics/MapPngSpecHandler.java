@@ -13,7 +13,7 @@ public final class MapPngSpecHandler {
 
 	public enum ValueType {
 		OWNER, SERVICE, CAPITAL, BEHAVIOUR, SERVICE_TAXES_SUBSIDIES, lAND_TAXES_SUBSIDIES, COMPETITIVENESS,
-		OWNERS_LIFE_COUNTER
+		OWNERS_LIFE_COUNTER, FORCED_MASK
 	}
 
 	/**
@@ -63,6 +63,9 @@ public final class MapPngSpecHandler {
 		public String label() {
 			if (type == ValueType.OWNER) {
 				return "owner";
+			}
+			if (type == ValueType.FORCED_MASK) {
+				return "forced_mask";
 			}
 			if (type == ValueType.lAND_TAXES_SUBSIDIES) {
 				return "land_taxes_subsidies";
@@ -259,6 +262,9 @@ public final class MapPngSpecHandler {
 		if (s.equalsIgnoreCase("owner")) {
 			return new MapValueSpec(ValueType.OWNER, null, raw);
 		}
+		if (s.equalsIgnoreCase("forced_mask")) {
+			return new MapValueSpec(ValueType.FORCED_MASK, null, raw);
+		}
 		if (s.equalsIgnoreCase("COMPETITIVENESS")) {
 			return new MapValueSpec(ValueType.COMPETITIVENESS, null, raw);
 		}
@@ -383,6 +389,9 @@ public final class MapPngSpecHandler {
 	}
 
 	private static void rejectAllOutsideSingle(MapValueSpec spec, String section) {
+		if (spec.type == ValueType.FORCED_MASK) {
+			throw new IllegalArgumentException("forced_mask is allowed only in map_png.single_value.");
+		}
 		if (spec.isAll()) {
 			throw new IllegalArgumentException(
 					"ALL is allowed only in map_png.single. Invalid entry in map_png." + section + ": " + spec.raw);
@@ -394,6 +403,9 @@ public final class MapPngSpecHandler {
 	// ---------------------------------------------------------------------
 
 	private MapValue resolve(MapValueSpec spec) {
+		if (spec.type == ValueType.FORCED_MASK) {
+			return MapValue.text(spec, Cell::getMaskType);
+		}
 
 		if (spec.type == ValueType.OWNER) {
 			Function<Cell, String> extractor = registry.ownerExtractor();

@@ -39,7 +39,7 @@ public class Coupler {
 			aggrePricesAllyesrs.put(serviceName, new ConcurrentHashMap<>());
 		});
 
-		if (ConfigLoader.config.regionalization) {
+		if (ConfigLoader.config.regionalisation) {
 			aggreCountriesDemands = new HashMap<>();
 			aggreCountriesPrice = new HashMap<>();
 			RegionsModelRunnerUpdater.regionsModelRunner.values().forEach(RegionalRunner -> {
@@ -56,7 +56,7 @@ public class Coupler {
 	}
 
 //	void initialEquilibruim() {
-//		if (ConfigLoader.config.regionalization) {
+//		if (ConfigLoader.config.regionalisation) {
 //			initialPlumDemandsEquilibruimFactorRegion();
 //		} else {
 //			initialPlumDemandEquilibriumFactor();
@@ -102,7 +102,7 @@ public class Coupler {
 
 	public void AssocietePricesAndDemand(int year) {
 		
-		if (ConfigLoader.config.regionalization) {
+		if (ConfigLoader.config.regionalisation) {
 			yearlyPricesAndDemandsByRegion(year);
 		} else {
 			yearlyPricesAndDemands(year);
@@ -144,7 +144,7 @@ public class Coupler {
 	}
 
 	public void writeDandP() {
-		if (ConfigLoader.config.regionalization) {
+		if (ConfigLoader.config.regionalisation) {
 			writeRegion();
 		} else {
 			writeDemandAndPrice();

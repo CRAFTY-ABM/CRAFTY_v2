@@ -3,7 +3,7 @@ package de.cesr.crafty.core.utils.graphics;
 import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.cli.CustomLogger;
 import de.cesr.crafty.core.crafty.Cell;
-import de.cesr.crafty.core.dataLoader.land.CellsLoader;
+import de.cesr.crafty.core.dataLoader.land.MaskMetadata;
 import de.cesr.crafty.core.output.Listener;
 import de.cesr.crafty.core.updaters.Timestep;
 import de.cesr.crafty.core.utils.file.PathTools;
@@ -18,7 +18,9 @@ import java.awt.image.DataBufferInt;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,28 +47,31 @@ public final class MapPngExporter {
 	 */
 	public static void exportOwnerMapAsPng(File out, ConcurrentHashMap<String, Cell> cells, String name) {
 
-		// Stable ordering for reproducibility
-		Map<String, Integer> ownerColors = new TreeMap<>();
+		Map<String, LegendEntry> owners = new TreeMap<>();
 
 		for (Cell c : cells.values()) {
 			if (c == null || c.getOwner() == null)
 				continue;
-
 			String ownerName = c.getOwner().getLabel();
 			int rgb = parseRgbOrDefault(c.getOwner().getColor(), 0x000000);
 			int argb = 0xFF000000 | (rgb & 0xFFFFFF);
 
-			ownerColors.putIfAbsent(ownerName, argb);
+			LegendEntry entry = owners.get(ownerName);
+			if (entry == null) {
+				owners.put(ownerName, new LegendEntry(ownerName, argb, 1));
+			} else {
+				entry.count++;
+			}
 		}
 
-		List<LegendEntry> entries = new ArrayList<>();
-		for (Map.Entry<String, Integer> e : ownerColors.entrySet()) {
-			entries.add(new LegendEntry(e.getKey(), e.getValue()));
-		}
+		List<LegendEntry> entries = new ArrayList<>(owners.values());
+		entries.sort(Comparator.comparingLong((LegendEntry entry) -> entry.count).reversed()
+				.thenComparing(entry -> entry.label));
 
 		DiscreteLegendOptions legend = new DiscreteLegendOptions(
 				name + " - " + Timestep.getCurrentYear(),
-				entries
+				entries,
+				true
 		);
 
 		exportCellMapAsPng(out, cells, name, c -> {
@@ -76,6 +81,39 @@ public final class MapPngExporter {
 			int rgb = parseRgbOrDefault(c.getOwner().getColor(), 0x000000);
 			return 0xFF000000 | (rgb & 0xFFFFFF);
 		}, legend);
+	}
+
+	private static final int UNMASKED_COLOR = 0xFFE2E6E9;
+	private static final int[] MASK_COLORS = {
+			0xFFE69F00, 0xFF0072B2, 0xFF009E73, 0xFFD55E00,
+			0xFFCC79A7, 0xFF56B4E9, 0xFFF0E442, 0xFF8A2BE2
+	};
+
+	/** Shows every effective mask assignment on one map, using metadata priority order for colors. */
+	public static void exportMaskMapAsPng(File out, ConcurrentHashMap<String, Cell> cells,
+			List<MaskMetadata> masks) {
+		Map<String, Integer> maskColors = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		List<LegendEntry> entries = new ArrayList<>();
+		for (int i = 0; i < masks.size(); i++) {
+			MaskMetadata metadata = masks.get(i);
+			int color = maskColor(i);
+			maskColors.put(metadata.name(), color);
+			entries.add(new LegendEntry(metadata.name() + (metadata.forced() ? " (forced)" : ""), color));
+		}
+		entries.add(new LegendEntry("No mask", UNMASKED_COLOR));
+		String name = "all_masks";
+		exportCellMapAsPng(out, cells, name, cell -> {
+			String maskType = cell.getMaskType();
+			return maskType == null ? UNMASKED_COLOR : maskColors.getOrDefault(maskType, UNMASKED_COLOR);
+		}, new DiscreteLegendOptions("Land control masks - " + Timestep.getCurrentYear(), entries));
+	}
+
+	private static int maskColor(int index) {
+		if (index < MASK_COLORS.length) {
+			return MASK_COLORS[index];
+		}
+		float hue = (float) (((index - MASK_COLORS.length) * 0.61803398875) % 1.0);
+		return 0xFF000000 | (Color.HSBtoRGB(hue, 0.7f, 0.85f) & 0xFFFFFF);
 	}
 
 	public static void exportNumericCellMapAsPng(
@@ -154,27 +192,32 @@ public final class MapPngExporter {
 		if (!Listener.yearsMapExporting.contains(year))
 			return;
 
-		int width = CellsLoader.maxX;
-		int height = CellsLoader.maxY;
+		CellMapBounds bounds = CellMapBounds.fromCells(cells);
+		if (bounds == null) {
+			LOGGER.warn("No cells found for map: " + name);
+			return;
+		}
+		int width = bounds.width;
+		int height = bounds.height;
 
 		int[] argb = new int[width * height];
 
-		cells.values().forEach(c -> {
+		for (Cell c : cells.values()) {
 			if (c == null)
-				return;
+				continue;
 
-			int x = c.getX();
-			int y = c.getY();
+			int x = bounds.x(c);
+			int y = bounds.y(c);
 
 			if (x < 0 || y < 0 || x >= width || y >= height)
-				return;
+				continue;
 
 			Integer pixel = cellToArgb.apply(c);
 			if (pixel == null)
-				return;
+				continue;
 
 			argb[y * width + x] = pixel;
-		});
+		}
 
 		RenderedPng rendered;
 
@@ -183,7 +226,9 @@ public final class MapPngExporter {
 		} else if (legendOptions instanceof ContinuousLegendOptions continuous) {
 			rendered = addTitleAndContinuousLegend(width, height, argb, continuous);
 		} else if (legendOptions instanceof DiscreteLegendOptions discrete) {
-			rendered = addTitleAndDiscreteLegend(width, height, argb, discrete);
+			rendered = discrete.ranked
+					? addTitleAndRankedLegend(width, height, argb, discrete)
+					: addTitleAndDiscreteLegend(width, height, argb, discrete);
 		} else {
 			throw new IllegalArgumentException("Unsupported legend type: " + legendOptions.getClass().getName());
 		}
@@ -422,10 +467,16 @@ public final class MapPngExporter {
 	private static final class DiscreteLegendOptions implements LegendOptions {
 		final String title;
 		final java.util.List<LegendEntry> entries;
+		final boolean ranked;
 
 		DiscreteLegendOptions(String title, java.util.List<LegendEntry> entries) {
+			this(title, entries, false);
+		}
+
+		DiscreteLegendOptions(String title, java.util.List<LegendEntry> entries, boolean ranked) {
 			this.title = title;
 			this.entries = entries;
+			this.ranked = ranked;
 		}
 
 		@Override
@@ -437,10 +488,16 @@ public final class MapPngExporter {
 	private static final class LegendEntry {
 		final String label;
 		final int argb;
+		long count;
 
 		LegendEntry(String label, int argb) {
+			this(label, argb, 0);
+		}
+
+		LegendEntry(String label, int argb, long count) {
 			this.label = label;
 			this.argb = argb;
+			this.count = count;
 		}
 	}
 
@@ -496,8 +553,9 @@ public final class MapPngExporter {
 				) + scaled(30, scale)
 		);
 
+		int contentHeight = Math.max(mapHeight, legendBarHeight + scaled(60, scale));
 		int outputWidth = padding + mapWidth + gapMapLegend + legendAreaWidth + padding;
-		int outputHeight = titleHeight + mapHeight + bottomPadding;
+		int outputHeight = titleHeight + contentHeight + bottomPadding;
 
 		BufferedImage image = new BufferedImage(outputWidth, outputHeight, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = image.createGraphics();
@@ -509,7 +567,7 @@ public final class MapPngExporter {
 		g.fillRect(0, 0, outputWidth, outputHeight);
 
 		int mapX = padding;
-		int mapY = titleHeight;
+		int mapY = titleHeight + (contentHeight - mapHeight) / 2;
 
 		image.setRGB(mapX, mapY, mapWidth, mapHeight, mapArgb, 0, mapWidth);
 
@@ -532,7 +590,7 @@ public final class MapPngExporter {
 		// Legend
 		// -------------------------------------------------
 		int legendX = mapX + mapWidth + gapMapLegend;
-		int legendY = mapY + (mapHeight - legendBarHeight) / 2;
+		int legendY = titleHeight + (contentHeight - legendBarHeight) / 2;
 
 		g.setFont(legendTitleFont);
 		g.setColor(Color.BLACK);
@@ -573,6 +631,101 @@ public final class MapPngExporter {
 	
 
 	
+	private static RenderedPng addTitleAndRankedLegend(
+			int mapWidth,
+			int mapHeight,
+			int[] mapArgb,
+			DiscreteLegendOptions options) {
+
+		double scale = legendScale(mapWidth, mapHeight);
+		int padding = scaled(20, scale);
+		int titleHeight = scaled(45, scale);
+		int gapMapLegend = scaled(35, scale);
+		int rowHeight = scaled(26, scale);
+		int barHeight = scaled(8, scale);
+		int innerGap = scaled(9, scale);
+
+		Font titleFont = new Font("SansSerif", Font.BOLD, scaledFontSize(18, scale));
+		Font legendTitleFont = new Font("SansSerif", Font.BOLD, scaledFontSize(13, scale));
+		Font rankFont = new Font("SansSerif", Font.BOLD, scaledFontSize(18, scale));
+		Font labelFont = new Font("SansSerif", Font.PLAIN, scaledFontSize(12, scale));
+		Font countFont = new Font("SansSerif", Font.BOLD, scaledFontSize(12, scale));
+
+		int rankWidth = measureTextWidth(rankFont, Integer.toString(options.entries.size()));
+		int labelWidth = 0;
+		int countWidth = 0;
+		for (LegendEntry entry : options.entries) {
+			labelWidth = Math.max(labelWidth, measureTextWidth(labelFont, entry.label));
+			countWidth = Math.max(countWidth,
+					measureTextWidth(countFont, String.format(Locale.ROOT, "%,d", entry.count)));
+		}
+		int colWidth = Math.max(scaled(275, scale),
+				rankWidth + labelWidth + countWidth + 2 * innerGap + scaled(24, scale));
+		int legendAreaWidth = colWidth + scaled(16, scale);
+		int contentHeight = Math.max(mapHeight, scaled(50, scale) + options.entries.size() * rowHeight);
+		int outputWidth = padding + mapWidth + gapMapLegend + legendAreaWidth + padding;
+		int outputHeight = titleHeight + contentHeight + padding;
+
+		BufferedImage image = new BufferedImage(outputWidth, outputHeight, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = image.createGraphics();
+		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+		g.setColor(Color.WHITE);
+		g.fillRect(0, 0, outputWidth, outputHeight);
+
+		int mapX = padding;
+		int mapY = titleHeight + (contentHeight - mapHeight) / 2;
+		image.setRGB(mapX, mapY, mapWidth, mapHeight, mapArgb, 0, mapWidth);
+		g.setColor(new Color(180, 180, 180));
+		g.drawRect(mapX, mapY, mapWidth, mapHeight);
+
+		g.setFont(titleFont);
+		g.setColor(Color.BLACK);
+		FontMetrics titleMetrics = g.getFontMetrics();
+		int titleX = Math.max(padding, (outputWidth - titleMetrics.stringWidth(options.title)) / 2);
+		int titleY = (titleHeight + titleMetrics.getAscent() - titleMetrics.getDescent()) / 2;
+		g.drawString(options.title, titleX, titleY);
+
+		int legendX = mapX + mapWidth + gapMapLegend;
+		int legendY = titleHeight + scaled(12, scale);
+		g.setFont(legendTitleFont);
+		g.drawString("AFTs by cell count", legendX, legendY);
+
+		long maxCount = options.entries.isEmpty() ? 0 : options.entries.get(0).count;
+		for (int i = 0; i < options.entries.size(); i++) {
+			LegendEntry entry = options.entries.get(i);
+			int x = legendX;
+			int y = legendY + scaled(19, scale) + i * rowHeight;
+			int contentX = x + rankWidth + innerGap;
+			int barWidth = colWidth - rankWidth - innerGap - scaled(14, scale);
+			int barY = y + scaled(17, scale);
+
+			g.setFont(rankFont);
+			g.setColor(Color.BLACK);
+			g.drawString(Integer.toString(i + 1), x, y + scaled(15, scale));
+
+			g.setFont(labelFont);
+			g.drawString(entry.label, contentX, y + scaled(12, scale));
+			String count = String.format(Locale.ROOT, "%,d", entry.count);
+			g.setFont(countFont);
+			g.drawString(count, x + colWidth - scaled(14, scale) - g.getFontMetrics().stringWidth(count),
+					y + scaled(12, scale));
+
+			g.setColor(new Color(235, 235, 235));
+			g.fillRect(contentX, barY, barWidth, barHeight);
+			int filledWidth = maxCount == 0 ? 0
+					: Math.max(2, (int) Math.round((double) barWidth * entry.count / maxCount));
+			g.setColor(new Color(ensureOpaque(entry.argb), true));
+			g.fillRect(contentX, barY, filledWidth, barHeight);
+			g.setColor(new Color(130, 130, 130));
+			g.drawRect(contentX, barY, barWidth, barHeight);
+		}
+
+		g.dispose();
+		int[] finalArgb = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+		return new RenderedPng(outputWidth, outputHeight, finalArgb);
+	}
+
 	private static RenderedPng addTitleAndDiscreteLegend(
 			int mapWidth,
 			int mapHeight,
@@ -605,16 +758,14 @@ public final class MapPngExporter {
 				swatchSize + scaled(10, scale) + maxLabelWidth + scaled(30, scale)
 		);
 
-		int maxRowsPerColumn = Math.max(1, (mapHeight - scaled(40, scale)) / rowHeight);
-		int columnCount = Math.max(1, (int) Math.ceil(options.entries.size() / (double) maxRowsPerColumn));
-
 		int legendAreaWidth = Math.max(
 				scaled(180, scale),
-				columnCount * colWidth + scaled(20, scale)
+				colWidth + scaled(20, scale)
 		);
 
+		int contentHeight = Math.max(mapHeight, scaled(40, scale) + options.entries.size() * rowHeight);
 		int outputWidth = padding + mapWidth + gapMapLegend + legendAreaWidth + padding;
-		int outputHeight = titleHeight + mapHeight + bottomPadding;
+		int outputHeight = titleHeight + contentHeight + bottomPadding;
 
 		BufferedImage image = new BufferedImage(outputWidth, outputHeight, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = image.createGraphics();
@@ -632,7 +783,7 @@ public final class MapPngExporter {
 		// Map
 		// -------------------------------------------------
 		int mapX = padding;
-		int mapY = titleHeight;
+		int mapY = titleHeight + (contentHeight - mapHeight) / 2;
 
 		image.setRGB(mapX, mapY, mapWidth, mapHeight, mapArgb, 0, mapWidth);
 
@@ -655,7 +806,7 @@ public final class MapPngExporter {
 		// Legend
 		// -------------------------------------------------
 		int legendX = mapX + mapWidth + gapMapLegend;
-		int legendY = mapY + scaled(12, scale);
+		int legendY = titleHeight + scaled(12, scale);
 
 		g.setFont(new Font("SansSerif", Font.BOLD, legendTitleFontSize));
 		g.setColor(Color.BLACK);
@@ -666,11 +817,8 @@ public final class MapPngExporter {
 		for (int i = 0; i < options.entries.size(); i++) {
 			LegendEntry entry = options.entries.get(i);
 
-			int col = i / maxRowsPerColumn;
-			int row = i % maxRowsPerColumn;
-
-			int x = legendX + col * colWidth;
-			int y = legendY + scaled(18, scale) + row * rowHeight;
+			int x = legendX;
+			int y = legendY + scaled(18, scale) + i * rowHeight;
 
 			// color box
 			g.setColor(new Color(ensureOpaque(entry.argb), true));

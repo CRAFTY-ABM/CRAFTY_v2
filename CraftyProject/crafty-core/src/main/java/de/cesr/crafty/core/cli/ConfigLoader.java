@@ -51,7 +51,6 @@ public class ConfigLoader {
 			Map.entry("CAPITALS_directory", "capitals_directory"),
 			Map.entry("gisPath", "gis_path"),
 			Map.entry("GIS_data_path", "gis_path"),
-			Map.entry("landControle_directories", "land_control_directories"),
 			Map.entry("SHOCKS_Maps_directory", "shock_maps_directory"),
 			Map.entry("aft_production_directory", "aft_production_parameters_directory"),
 			Map.entry("service_utility_weight_path", "service_utility_weights_path"),
@@ -67,7 +66,6 @@ public class ConfigLoader {
 			Map.entry("takeOverUnmanageCells_percentage", "unmanaged_cell_takeover_fraction"),
 			Map.entry("Output_path", "output_path"),
 			Map.entry("generate_charts_plots_PNG", "generate_chart_plots_png"),
-			Map.entry("generate_map_PAs_forced", "generate_forced_mask_outputs"),
 			Map.entry("export_LOGGER", "export_logger"),
 			Map.entry("LOGGER_info", "logger_info"),
 			Map.entry("LOGGER_warn", "logger_warn"),
@@ -107,6 +105,10 @@ public class ConfigLoader {
 			Map.entry("cell_behavior_logistic_steepness", "cell_behaviour_logistic_steepness"));
 
 	private static final Set<String> REMOVED_KEYS = Set.of(
+			"landControle_directories",
+			"land_control_directories",
+			"generate_forced_mask_outputs",
+			"generate_map_PAs_forced",
 			"service_taxes_and_subsidies_path",
 			"services_taxes_subsidies_path",
 			"land_taxes_and_subsidies_path",
@@ -124,6 +126,8 @@ public class ConfigLoader {
 
 	public static void init() {
 		config = loadConfig();
+		config.institutionPolicyMultiplier(); // Validate outside loadConfig's fallback handler.
+		config.llmDecisionSamples();
 		try {
 			loadExternalRScriptRunnerConfig();
 		} catch (IOException e) {
@@ -212,6 +216,16 @@ public class ConfigLoader {
 				System.out.println("[Config] Deprecated key '" + legacyKey + "'; use '" + canonicalKey + "'.");
 			}
 			normalised.remove(legacyKey);
+		}
+		Object mapPng = normalised.get("map_png");
+		if (mapPng instanceof Map<?, ?> rawMapPng) {
+			Map<Object, Object> normalisedMapPng = new LinkedHashMap<>();
+			rawMapPng.forEach(normalisedMapPng::put);
+			Object singleValue = normalisedMapPng.get("single_value");
+			if (singleValue instanceof String value) {
+				normalisedMapPng.put("single_value", java.util.List.of(value));
+			}
+			normalised.put("map_png", normalisedMapPng);
 		}
 		return normalised;
 	}

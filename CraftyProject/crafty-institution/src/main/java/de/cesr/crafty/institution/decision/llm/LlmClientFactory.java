@@ -25,17 +25,23 @@ public final class LlmClientFactory {
 		case "gpt":
 			return new GptLlmClient();
 
+		case "gemini":
+		case "google":
+			return new GeminiLlmClient();
+
 		case "via_kit":
 		case "kit":
-		case "ki-toolbox":
-		case "ki_toolbox":
-		case "kit-ki-toolbox":
+		case "kit-toolbox":
 			return new KitLlmClient();
+
+		case "kit_litellm":
+		case "litellm":
+			return KitLlmClient.forLiteLlm();
 
 		default:
 			throw new IllegalArgumentException(
 					"Unsupported LLM provider: " + provider
-							+ ". Supported values are: openai, gpt, gemini, google, via_KIT, kit.");
+							+ ". Supported values are: openai, gpt, gemini, google, via_KIT, kit, kit_litellm, litellm.");
 		}
 	}
 

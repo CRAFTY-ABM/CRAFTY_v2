@@ -44,7 +44,8 @@ import de.cesr.crafty.core.utils.general.DeterministicRandom;
  *
  * Ownership change rules:
  * - If a cell is unmanaged/abandoned, a competitor may take over when its utility meets the acceptance
- *   criterion (mean distribution threshold or positive normalised utility, depending on mode).
+ *   criterion (mean distribution threshold or, when the positive-utility flag is enabled, positive
+ *   normalised utility, depending on mode).
  * - If the cell has an interacting owner, the competitor must exceed the current owner by a threshold:
  *   either a simple give-in threshold (drawn from owner parameters or category-pair distributions) or,
  *   when enabled, a behaviour-based give-in value computed by {@link CellBehaviour}.
@@ -62,11 +63,23 @@ public class Competitiveness {
 	static record CompetitionDecision(Cell cell, Aft newOwner) {
 	}
 
-	private static final boolean coupled_with_plum = ConfigLoader.config.coupled_with_plum;
+	private static volatile CompetitionUtilityProvider coupledUtilityProvider;
+
+	public static void setCoupledUtilityProvider(CompetitionUtilityProvider provider) {
+		coupledUtilityProvider = provider;
+	}
+
+	static CompetitionUtilityProvider getCoupledUtilityProvider() {
+		return coupledUtilityProvider;
+	}
 
 	static double utility(Cell c, Aft a, RegionalModelRunner r) {
-		if (coupled_with_plum) {
-			return utilityUseOnlyPrice(c, a, r);
+		if (ConfigLoader.config.coupled_with_plum) {
+			CompetitionUtilityProvider provider = coupledUtilityProvider;
+			if (provider == null) {
+				throw new IllegalStateException("Coupled competition utility provider was not installed");
+			}
+			return provider.utility(c, a);
 		}
 		if (ConfigLoader.config.use_cell_level_taxes) {
 			return utilityUseMarginalWithTaxes(c, a, r);
@@ -88,36 +101,12 @@ public class Competitiveness {
 		if (a == null || !a.isInteract()) {
 			return 0;
 		}
-		// u= sum_s[ (ms+ts*d0)ps]+ land_ts*abs(u1)
+		// Service and land policy units both use the region's 1% demand-gap reference.
 		return ServiceSet.getServicesList().stream()
-				.mapToDouble(serviceName -> (c.getServicesTax().getOrDefault(serviceName, 1d)
-						* (r.initial_service_gaps.get(serviceName)) + r.getMarginal().get(serviceName))
+				.mapToDouble(serviceName -> r.serviceUtilityCoefficient(c, serviceName)
 						* c.productivity(a, serviceName))
 				.sum()
-				+ c.getLandTax().getOrDefault(a.getLabel(), 0d)
-						* (r.initialutilityAverage.getOrDefault(a.getLabel(), 1d));
-	}
-
-//	## only in coupling withPlum
-	private static double utilityUseOnlyPrice(Cell c, Aft a, RegionalModelRunner r) {
-		if (a == null || !a.isInteract()) {
-			return 0;
-		}
-
-		double sum = ServiceSet.getServicesList().stream().mapToDouble(serviceName -> {
-			Service service = r.R.getServicesHash().get(serviceName);
-
-			double currentWeight = service.getWeights().get(Timestep.getCurrentYear());
-			double initialWeight = service.getWeights().get(Timestep.getStartYear());
-
-			double result = (currentWeight / initialWeight) * c.productivity(a, serviceName);
-			if (Double.isNaN(result) || Double.isInfinite(result)) {
-				return 0.0;
-			}
-			return result;
-		}).sum();
-
-		return sum;
+				+ r.landPolicyAdjustment(c, a);
 	}
 
 	private static CompetitionDecision evaluateCandidate(Cell c, Aft owner, Aft competitor, RegionalModelRunner r) {
@@ -135,10 +124,14 @@ public class Competitiveness {
 	}
 
 	private static boolean makeCompetition(Cell c, Aft owner, Aft competitor) {
+
 		if (owner == competitor) {
 			return false;
 		}
 
+		if (c.isProtectedByMinLifeCycle()) {
+			return false;
+		}
 		boolean makeCompetition = true;
 		if (c.getMaskType() != null) {
 			ConcurrentHashMap<String, Boolean> mask = LandMaskUpdater.restrictions.get(c.getMaskType());
@@ -151,15 +144,17 @@ public class Competitiveness {
 						makeCompetition = mask.get(owner.getLabel() + "_" + competitor.getLabel());
 				}
 			}
-		} else if (owner != null && c.getOwnerLifeCounter() < owner.getMin_life_cycle()) {
-			makeCompetition = false;
 		}
 		return makeCompetition;
+
 	}
 
 	private static boolean landUsechange(Cell c, Aft owner, Aft competitor, RegionalModelRunner r) {
 		double uC = utility(c, competitor, r);
 		if (owner == competitor) {
+			return false;
+		}
+		if (!passesPositiveUtilityRequirement(uC)) {
 			return false;
 		}
 		if (owner == null || owner.isAbandoned()) {
@@ -171,7 +166,7 @@ public class Competitiveness {
 				? (r.getDistributionMeanY().get(owner.getLabel()) * (giveInThreshold(c, owner, competitor)))
 				: 0;
 
-		return (uC - uO > nbr) && uC > 0;
+		return uC - uO > nbr;
 	}
 
 	private static boolean landUsechangeNormalisedUtility(Cell c, Aft owner, Aft competitor, RegionalModelRunner r) {
@@ -181,10 +176,15 @@ public class Competitiveness {
 		if (owner == competitor) {
 			return false;
 		}
-		double uC = (utility(c, competitor, r) - r.getMinUtility()) / (r.getMaxUtility() - r.getMinUtility());
+		double rawUC = utility(c, competitor, r);
+		if (!passesPositiveUtilityRequirement(rawUC)) {
+			return false;
+		}
+		double uC = (rawUC - r.getMinUtility()) / (r.getMaxUtility() - r.getMinUtility());
 
 		if (owner == null || owner.isAbandoned()) {
-			return uC > 0;
+			return Double.isFinite(uC)
+					&& (!ConfigLoader.config.require_positive_competitor_utility || uC > 0);
 		}
 
 		double uO = (c.getCurrentUtility() - r.getMinUtility()) / (r.getMaxUtility() - r.getMinUtility());
@@ -201,7 +201,11 @@ public class Competitiveness {
 			giveIn = cellBehaviour != null ? cellBehaviour.give_In(competitor)
 					: giveInThreshold(c, owner, competitor);
 		}
-		return (uC > uO + giveIn) && uC > 0;
+		return uC > uO + giveIn;
+	}
+
+	private static boolean passesPositiveUtilityRequirement(double rawUtility) {
+		return !ConfigLoader.config.require_positive_competitor_utility || rawUtility > 0;
 	}
 
 	private static void takeOverAcell(Cell c, Aft newOwner) {
@@ -209,7 +213,7 @@ public class Competitiveness {
 
 		c.setOwner(newOwner);
 //		CellsUpdater.decesionsNewOwner.put(c, newOwner);
-		c.setOwnerLifeCounter(1);
+		c.setOwnerLifeCounter(0);
 		Listener.landUseChangeCounter.getAndIncrement();
 		if (newOwner.getLabel() != null) {
 			Listener.newAftsInLandNbr.merge(newOwner.getLabel(), 1, Integer::sum);
@@ -236,6 +240,7 @@ public class Competitiveness {
 				return mean + sd * gaussian;
 			}
 		}
+
 		return owner.getGiveInMean() + owner.getGiveInSD() * gaussian;
 	}
 

@@ -16,6 +16,7 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import de.cesr.crafty.core.ToyData;
+import de.cesr.crafty.core.cli.Config;
 import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.cli.CustomLogger;
 import de.cesr.crafty.core.dataLoader.afts.AFTsLoader;
@@ -23,6 +24,7 @@ import de.cesr.crafty.core.dataLoader.land.CellsLoader;
 import de.cesr.crafty.core.dataLoader.serivces.ServiceSet;
 import de.cesr.crafty.core.output.ListenerByRegion;
 import de.cesr.crafty.core.updaters.ServicesUpdater;
+import de.cesr.crafty.core.updaters.SeedUpdater;
 import de.cesr.crafty.core.updaters.Timestep;
 
 class RegionalModelRunnerTest {
@@ -189,6 +191,68 @@ class RegionalModelRunnerTest {
 	}
 
 	@Test
+	void normalCompetitionRefreshesOwnerUtilitiesAfterEachMarginalUpdate() throws Exception {
+		ConfigLoader.config = new Config();
+		ConfigLoader.config.coupled_with_plum = false;
+		ConfigLoader.config.marginal_utility_calculations_per_tick = 2;
+		ConfigLoader.config.use_relative_marginal_utility = false;
+		try (MockedStatic<Timestep> time = Mockito.mockStatic(Timestep.class);
+				MockedStatic<ServiceSet> services = Mockito.mockStatic(ServiceSet.class);
+				MockedStatic<ServicesUpdater> serviceInputs = Mockito.mockStatic(ServicesUpdater.class);
+				MockedStatic<SeedUpdater> seeds = Mockito.mockStatic(SeedUpdater.class);
+				MockedStatic<AFTsLoader> afts = Mockito.mockStatic(AFTsLoader.class);
+				MockedStatic<Competitiveness> competitiveness = Mockito.mockStatic(Competitiveness.class);
+				MockedConstruction<ListenerByRegion> listeners = Mockito.mockConstruction(ListenerByRegion.class)) {
+			time.when(Timestep::getStartYear).thenReturn(2000);
+			time.when(Timestep::getEndtYear).thenReturn(2000);
+			time.when(Timestep::getCurrentYear).thenReturn(2000);
+			services.when(ServiceSet::getServicesList).thenReturn(java.util.List.of("S1"));
+			services.when(ServiceSet::getPenalise_Oversupply).thenReturn(new ConcurrentHashMap<>(Map.of("S1", true)));
+			serviceInputs.when(ServicesUpdater::getDemandByRegions).thenReturn(Map.of("R1", Map.of("S1", 10.0)));
+			serviceInputs.when(ServicesUpdater::getWeightByRegions).thenReturn(Map.of("R1", Map.of("S1", 1.0)));
+			afts.when(AFTsLoader::getActivateAFTsHash).thenReturn(new ConcurrentHashMap<>());
+
+			Aft owner = mock(Aft.class);
+			when(owner.isActive()).thenReturn(true);
+			when(owner.isInteract()).thenReturn(true);
+			Cell first = competitionCell(0, owner);
+			Cell second = competitionCell(1, owner);
+			ConcurrentHashMap<String, Cell> cells = new ConcurrentHashMap<>(Map.of("0,0", first, "1,0", second));
+			Region region = new Region("R1");
+			region.setCells(cells);
+			installRegion("R1", region);
+			seeds.when(() -> SeedUpdater.selectSeed(any(), any(), anyDouble(), anyBoolean(), anyInt()))
+					.thenReturn(java.util.List.of(first, second));
+
+			RegionalModelRunner runner = new RegionalModelRunner("R1");
+			runner.setRegionalSupply(new ConcurrentHashMap<>(Map.of("S1", 2.0)));
+			runner.getMarginal().put("S1", 8.0);
+			invokePrivate(runner, "competition");
+
+			org.mockito.ArgumentCaptor<Double> firstUtilities = org.mockito.ArgumentCaptor.forClass(Double.class);
+			verify(first, times(2)).setCurrentUtility(firstUtilities.capture());
+			assertEquals(java.util.List.of(7.0, 6.0), firstUtilities.getAllValues());
+			assertEquals(6.0, first.getCurrentUtility(), 1e-12);
+			assertEquals(6.0, second.getCurrentUtility(), 1e-12);
+			assertEquals(6.0, runner.getMarginal().get("S1"), 1e-12);
+		}
+	}
+
+	private static Cell competitionCell(int x, Aft owner) {
+		Cell base = new Cell(x, 0);
+		base.setOwner(owner);
+		base.setCurrentUtility(8.0);
+		base.getCurrentProd()[0] = 1.0;
+		Cell cell = spy(base);
+		doReturn(1.0).when(cell).productivity(owner, "S1");
+		doAnswer(invocation -> {
+			cell.getCurrentProd()[0] = 2.0;
+			return null;
+		}).when(cell).calculateCurrentProductivity();
+		return cell;
+	}
+
+	@Test
 	void calculeMaxMinUtility_setsMinAndMax() throws Exception {
 		try (MockedStatic<Timestep> ts = Mockito.mockStatic(Timestep.class);
 				MockedStatic<ServiceSet> ss = Mockito.mockStatic(ServiceSet.class);
@@ -318,6 +382,154 @@ class RegionalModelRunnerTest {
 			// 10/2 + 6/2 = 8
 			assertEquals(8.0, meanOwner, 1e-12);
 			assertEquals(0.0, meanOther, 1e-12);
+		}
+	}
+
+	@Test
+	void servicePolicyUsesOnePercentOfCurrentDemandInBothUtilityPaths() throws Exception {
+		ConfigLoader.config = new Config();
+		ConfigLoader.config.use_cell_level_taxes = true;
+		try (MockedStatic<Timestep> ts = Mockito.mockStatic(Timestep.class);
+				MockedStatic<ServiceSet> services = Mockito.mockStatic(ServiceSet.class);
+				MockedStatic<ServicesUpdater> inputs = Mockito.mockStatic(ServicesUpdater.class);
+				MockedConstruction<ListenerByRegion> listeners = Mockito.mockConstruction(ListenerByRegion.class)) {
+			ts.when(Timestep::getStartYear).thenReturn(2000);
+			ts.when(Timestep::getEndtYear).thenReturn(2001);
+			services.when(ServiceSet::getServicesList).thenReturn(java.util.List.of("Solar"));
+			ConcurrentHashMap<String, Boolean> penaliseOversupply = new ConcurrentHashMap<>(Map.of("Solar", true));
+			services.when(ServiceSet::getPenalise_Oversupply).thenReturn(penaliseOversupply);
+			Map<String, Double> demand = new java.util.HashMap<>(Map.of("Solar", 100.0));
+			inputs.when(ServicesUpdater::getDemandByRegions).thenReturn(Map.of("R1", demand));
+			inputs.when(ServicesUpdater::getWeightByRegions).thenReturn(Map.of("R1", Map.of("Solar", 2.0)));
+
+			Aft owner = mock(Aft.class);
+			when(owner.isInteract()).thenReturn(true);
+			when(owner.getLabel()).thenReturn("producer");
+			Cell cell = spy(new Cell(0, 0));
+			setField(cell, "owner", owner);
+			doReturn(3.0).when(cell).productivity(owner, "Solar");
+			cell.getServicesTax().put("Solar", 2.0);
+			ConcurrentHashMap<String, Cell> cells = new ConcurrentHashMap<>(Map.of("0,0", cell));
+			installRegion("R1", mockRegion("R1", cells, 2));
+			RegionalModelRunner runner = new RegionalModelRunner("R1");
+			runner.setRegionalSupply(new ConcurrentHashMap<>(Map.of("Solar", 110.0)));
+
+			for (boolean relative : new boolean[] {false, true}) {
+				for (boolean averaged : new boolean[] {false, true}) {
+					ConfigLoader.config.use_relative_marginal_utility = relative;
+					ConfigLoader.config.averaged_residual_demand_per_cell = averaged;
+					invokePrivate(runner, "computeMarginal");
+					// 10% oversupply and two policy units: -10 + 2% of 100 = -8.
+					double expected = -8.0 * 2.0 * 3.0 / (relative ? 100.0 : 1.0)
+							/ (averaged ? 2.0 : 1.0);
+					invokePrivate(runner, "utilitytyForAll");
+					assertEquals(expected, cell.getCurrentUtility(), 1e-12);
+					assertEquals(expected, Competitiveness.utility(cell, owner, runner), 1e-12);
+				}
+			}
+
+			ConfigLoader.config.use_relative_marginal_utility = true;
+			ConfigLoader.config.averaged_residual_demand_per_cell = false;
+			cell.getServicesTax().put("Solar", -1.0);
+			runner.getRegionalSupply().put("Solar", 100.0);
+			invokePrivate(runner, "computeMarginal");
+			assertEquals(-0.06, Competitiveness.utility(cell, owner, runner), 1e-12);
+			// The policy remains in force even when oversupply is not penalised.
+			penaliseOversupply.put("Solar", false);
+			cell.getServicesTax().put("Solar", 1.0);
+			runner.getRegionalSupply().put("Solar", 110.0);
+			invokePrivate(runner, "computeMarginal");
+			assertEquals(0.06, Competitiveness.utility(cell, owner, runner), 1e-12);
+			// Absolute utility scales the policy with this year's demand.
+			ConfigLoader.config.use_relative_marginal_utility = false;
+			demand.put("Solar", 50.0);
+			runner.getRegionalSupply().put("Solar", 50.0);
+			invokePrivate(runner, "computeMarginal");
+			assertEquals(3.0, Competitiveness.utility(cell, owner, runner), 1e-12);
+			// Demand is current, not the initial gap; no percentage unit exists at zero demand.
+			demand.put("Solar", 0.0);
+			runner.getRegionalSupply().put("Solar", 0.0);
+			invokePrivate(runner, "computeMarginal");
+			assertEquals(0.0, Competitiveness.utility(cell, owner, runner), 1e-12);
+		}
+	}
+
+	@Test
+	void landPoliciesUseSharedRegionalUnitAndZeroPoliciesMatchReference() throws Exception {
+		ConfigLoader.config = new Config();
+		ConfigLoader.config.use_relative_marginal_utility = true;
+		try (MockedStatic<Timestep> ts = Mockito.mockStatic(Timestep.class);
+				MockedStatic<ServiceSet> services = Mockito.mockStatic(ServiceSet.class);
+				MockedStatic<ServicesUpdater> inputs = Mockito.mockStatic(ServicesUpdater.class);
+				MockedConstruction<ListenerByRegion> lb = Mockito.mockConstruction(ListenerByRegion.class)) {
+			ts.when(Timestep::getStartYear).thenReturn(2000);
+			ts.when(Timestep::getEndtYear).thenReturn(2002);
+			services.when(ServiceSet::getServicesList).thenReturn(java.util.List.of("Solar"));
+			services.when(ServiceSet::getPenalise_Oversupply)
+					.thenReturn(new ConcurrentHashMap<>(Map.of("Solar", true)));
+			Map<String, Double> demand = new java.util.HashMap<>(Map.of("Solar", 100.0));
+			Map<String, Double> weight = new java.util.HashMap<>(Map.of("Solar", 2.0));
+			inputs.when(ServicesUpdater::getDemandByRegions).thenReturn(Map.of("R1", demand));
+			inputs.when(ServicesUpdater::getWeightByRegions).thenReturn(Map.of("R1", weight));
+			Aft owner = mock(Aft.class);
+			Aft absent = mock(Aft.class);
+			when(owner.getLabel()).thenReturn("owner");
+			when(owner.isInteract()).thenReturn(true);
+			when(absent.getLabel()).thenReturn("absent");
+			when(absent.isInteract()).thenReturn(true);
+			Cell first = spy(new Cell(0, 0));
+			Cell second = spy(new Cell(1, 1));
+			Cell unowned = new Cell(2, 2);
+			setField(first, "owner", owner);
+			setField(second, "owner", owner);
+			doReturn(2.0).when(first).productivity(owner, "Solar");
+			doReturn(4.0).when(second).productivity(owner, "Solar");
+			doReturn(5.0).when(first).productivity(absent, "Solar");
+			ConcurrentHashMap<String, Cell> cells = new ConcurrentHashMap<>(Map.of(
+					"0,0", first, "1,1", second, "2,2", unowned));
+			installRegion("R1", mockRegion("R1", cells, 3));
+			RegionalModelRunner runner = new RegionalModelRunner("R1");
+			runner.setRegionalSupply(new ConcurrentHashMap<>(Map.of("Solar", 110.0)));
+			invokePrivate(runner, "computeMarginal");
+			invokePrivate(runner, "computeLandPolicyUnit");
+			// Mean of 0.02*2 and 0.02*4 is 0.06. Unowned cells are excluded.
+			first.getLandTax().put("owner", 2.0);
+			first.getLandTax().put("absent", 2.0);
+			assertEquals(0.12, runner.landPolicyAdjustment(first, owner), 1e-12);
+			assertEquals(0.12, runner.landPolicyAdjustment(first, absent), 1e-12);
+			ConfigLoader.config.use_cell_level_taxes = true;
+			invokePrivate(runner, "utilitytyForAll");
+			assertEquals(-0.28, first.getCurrentUtility(), 1e-12);
+			assertEquals(-0.88, Competitiveness.utility(first, absent, runner), 1e-12);
+			first.getLandTax().put("owner", -1.0);
+			assertEquals(-0.06, runner.landPolicyAdjustment(first, owner), 1e-12);
+
+			first.getLandTax().clear();
+			ConfigLoader.config.use_cell_level_taxes = false;
+			invokePrivate(runner, "utilitytyForAll");
+			double referenceOwner = first.getCurrentUtility();
+			double referenceCandidate = Competitiveness.utility(first, absent, runner);
+			ConfigLoader.config.use_cell_level_taxes = true;
+			invokePrivate(runner, "utilitytyForAll");
+			assertEquals(referenceOwner, first.getCurrentUtility());
+			assertEquals(referenceCandidate, Competitiveness.utility(first, absent, runner));
+			assertEquals(0.0, unowned.getCurrentUtility());
+			first.getLandTax().put("owner", 0.0);
+			first.getLandTax().put("absent", 0.0);
+			invokePrivate(runner, "utilitytyForAll");
+			assertEquals(referenceOwner, first.getCurrentUtility());
+			assertEquals(referenceCandidate, Competitiveness.utility(first, absent, runner));
+
+			// Recalculation uses current weights, and a zero reference gives no bonus.
+			weight.put("Solar", 4.0);
+			invokePrivate(runner, "computeMarginal");
+			invokePrivate(runner, "computeLandPolicyUnit");
+			first.getLandTax().put("owner", 1.0);
+			assertEquals(0.12, runner.landPolicyAdjustment(first, owner), 1e-12);
+			demand.put("Solar", 0.0);
+			invokePrivate(runner, "computeMarginal");
+			invokePrivate(runner, "computeLandPolicyUnit");
+			assertEquals(0.0, runner.landPolicyAdjustment(first, owner));
 		}
 	}
 

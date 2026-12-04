@@ -337,6 +337,7 @@ public class InitialDSEquilibriumManager {
 
 					if (alreadyChangedCells.add(cell)) {
 						cell.setOwner(candidate.aft());
+						cell.setOwnerLifeCounter(0);
 						changed++;
 					}
 				}

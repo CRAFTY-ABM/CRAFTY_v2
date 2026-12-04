@@ -64,7 +64,7 @@ public class PlumConnecter {
 
 	public static void associeteProduction(int year) {
 		initialCsvHash();
-		if (ConfigLoader.config.regionalization) {
+		if (ConfigLoader.config.regionalisation) {
 			RegionsModelRunnerUpdater.regionsModelRunner.values().forEach(RegionalRunner -> {
 				RegionalRunner.R.getServicesHash().forEach((serviceName, service) -> {
 					getComodityProduction(RegionalRunner.R.getName(), serviceName);
@@ -103,7 +103,7 @@ public class PlumConnecter {
 
 		}
 		String path = PathTools
-				.makeDirectory(ConfigLoader.config.plumOutPutPath + File.separator + "crafty" + File.separator + year);
+				.makeDirectory(ConfigLoader.config.plum_output_path + File.separator + "crafty" + File.separator + year);
 		PathTools.writeFile(path + File.separator + "done", "", false);
 		CsvTools.writeCSVfile(csv, Paths.get(path + File.separator + "production.csv"));
 	}

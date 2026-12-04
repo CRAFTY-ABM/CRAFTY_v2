@@ -34,9 +34,15 @@ regionalisation: true
 # aft_behaviour_parameters_directory: "C:/.../CRAFTY-EU-1km_upscaled/AFTs/agents/default_agents"
 # service_demands_path: "C:/.../CRAFTY-EU-1km_upscaled/services/demand/ssp126"
 # service_utility_weights_path: "C:/.../CRAFTY-EU-1km_upscaled/services/Service_Utility_Weights/ssp126_Utility_Weight_EU.csv"
-# land_control_directories:
-#   - "C:/.../CRAFTY-EU-1km_upscaled/worlds/LandUseControl/Urban/ssp126"
-#   - "C:/.../CRAFTY-EU-1km_upscaled/worlds/LandUseControl/Water/ssp126"
+# mask:
+#   - name: Urban
+#     isforced: true
+#     priority: 1
+#     directoryPath: "C:/.../worlds/LandUseControl/Urban/ssp126"
+#   - name: ProtectedAreas
+#     isforced: false
+#     priority: 2
+#     directoryPath: "C:/.../worlds/LandUseControl/ProtectedAreas/default"
 # capital_degradation_directory: "C:/.../CRAFTY-EU-1km_upscaled/worlds/shocksMap"
 
 # -------------------------------------------------------------------
@@ -94,6 +100,12 @@ marginal_utility_calculations_per_tick: 5
 
 # Enable CSV outputs
 generate_output_files: true
+
+# Global strength of all institution policy effects; 0 = no applied adjustments.
+# Values below 1 weaken effects; values above 1 strengthen them.
+institution_policy_multiplier: 1.0
+# Whole-vector voting: ten parallel LLM samples per institution decision (default: 1).
+llm_decision_samples: 10
 
 # Optional annual AFT clustering and fragmentation metrics
 generate_land_fragmentation_output: false

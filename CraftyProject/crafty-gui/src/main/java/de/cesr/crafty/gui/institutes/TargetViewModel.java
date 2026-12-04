@@ -14,6 +14,7 @@ import de.cesr.crafty.institution.model.SpatialScope;
 import de.cesr.crafty.institution.model.TargetDefinition;
 import de.cesr.crafty.institution.orchestration.TargetStateSnapshot;
 import de.cesr.crafty.institution.runtime.CraftyCellServiceValueProvider;
+import de.cesr.crafty.institution.runtime.CraftyServiceDemandProvider;
 import de.cesr.crafty.institution.runtime.ObservationBaselines;
 import de.cesr.crafty.institution.runtime.TargetObservation;
 import de.cesr.crafty.institution.runtime.TargetObserver;
@@ -27,7 +28,8 @@ public final class TargetViewModel {
 	private final Map<String, Map<Integer, Double>> craftyElemHistory = new LinkedHashMap<>();
 	private final ObservationBaselines observationBaselines = new ObservationBaselines();
 	private final TargetObserver targetObserver = new TargetObserver(ignored -> CellsLoader.hashCell.values(),
-			new CraftyCellServiceValueProvider(), TargetViewModel::externalValue, observationBaselines);
+			new CraftyCellServiceValueProvider(), new CraftyServiceDemandProvider(),
+			TargetViewModel::externalValue, observationBaselines);
 	private Map<Integer, Double> referenceHistory = new LinkedHashMap<>();
 	private Map<Integer, Double> goalHistory = new LinkedHashMap<>();
 	private double annualValue;
@@ -129,7 +131,10 @@ public final class TargetViewModel {
 	}
 
 	private static String display(EffectType type) {
-		return type == EffectType.AFT ? "AFT"
-				: type.name().charAt(0) + type.name().substring(1).toLowerCase();
+		return switch (type) {
+		case AFT -> "AFT";
+		case SERVICE_GAP -> "ServiceGap";
+		default -> type.name().charAt(0) + type.name().substring(1).toLowerCase();
+		};
 	}
 }

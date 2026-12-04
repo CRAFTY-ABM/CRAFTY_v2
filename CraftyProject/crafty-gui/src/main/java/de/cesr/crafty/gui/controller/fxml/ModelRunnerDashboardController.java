@@ -46,13 +46,22 @@ public class ModelRunnerDashboardController extends ModelRunnerController {
 	private ChoiceBox<Integer> pauseEveryYears;
 	@FXML
 	private CheckBox institutionPauseEnabled;
+	@FXML
+	private Separator institutionSeparator;
+	@FXML
+	private Label pauseEveryLabel;
+	@FXML
+	private Label pauseYearsLabel;
 
 	private static final DecimalFormat COST_FORMAT = new DecimalFormat("#,##0.##");
+	// Scale manual dashboard choices only; shared institution policy effects remain unchanged.
+	private static final double GUI_INSTITUTION_STRENGTH = 0.25;
 
 	private final List<InstituteSelection> instituteSelections = new ArrayList<>();
 	private Alert activePolicyDashboard;
 	private int lastPausedYear = Integer.MIN_VALUE;
 	private volatile boolean institutionsEnabled = true;
+	private volatile boolean institutionsAvailable = true;
 	private volatile int pauseIntervalYears = 5;
 
 	@Override
@@ -73,6 +82,18 @@ public class ModelRunnerDashboardController extends ModelRunnerController {
 		});
 	}
 
+	public void setInstitutionsAvailable(boolean available) {
+		institutionsAvailable = available;
+		if (!available) {
+			institutionPauseEnabled.setSelected(false);
+		}
+		for (javafx.scene.Node control : List.of(institutionSeparator, institutionPauseEnabled,
+				pauseEveryLabel, pauseEveryYears, pauseYearsLabel)) {
+			control.setVisible(available);
+			control.setManaged(available);
+		}
+	}
+
 	@Override
 	protected void onRunStarted() {
 		lastPausedYear = Integer.MIN_VALUE;
@@ -80,7 +101,7 @@ public class ModelRunnerDashboardController extends ModelRunnerController {
 
 	@Override
 	protected boolean shouldPauseBeforeFirstStep() {
-		return institutionsEnabled && Timestep.getCurrentYear() == Timestep.getStartYear()
+		return shouldRunInstitutions() && Timestep.getCurrentYear() == Timestep.getStartYear()
 				&& Timestep.getCurrentYear() < Timestep.getEndtYear();
 	}
 
@@ -92,7 +113,7 @@ public class ModelRunnerDashboardController extends ModelRunnerController {
 
 	@Override
 	protected boolean shouldPauseAfterStep() {
-		if (!institutionsEnabled) {
+		if (!shouldRunInstitutions()) {
 			return false;
 		}
 
@@ -106,7 +127,7 @@ public class ModelRunnerDashboardController extends ModelRunnerController {
 
 	@Override
 	protected boolean shouldRunInstitutions() {
-		return institutionsEnabled;
+		return institutionsAvailable && institutionsEnabled;
 	}
 
 	@Override
@@ -406,7 +427,8 @@ public class ModelRunnerDashboardController extends ModelRunnerController {
 	private void applySelectedPolicies() {
 		for (InstituteSelection instituteSelection : instituteSelections) {
 			for (PolicySelection selection : instituteSelection.policies) {
-				selection.policy.setValue(selection.policy.getValue() + selection.getAction().level);
+				selection.policy.setValue(selection.policy.getValue()
+						+ selection.getAction().level * GUI_INSTITUTION_STRENGTH);
 			}
 		}
 	}

@@ -18,6 +18,7 @@ import de.cesr.crafty.institution.model.SpatialScope;
 import de.cesr.crafty.institution.model.TargetDefinition;
 import de.cesr.crafty.institution.runtime.CellPolicyState;
 import de.cesr.crafty.institution.runtime.CraftyCellServiceValueProvider;
+import de.cesr.crafty.institution.runtime.CraftyServiceDemandProvider;
 import de.cesr.crafty.institution.runtime.ObservationBaselines;
 import de.cesr.crafty.institution.runtime.PolicyEffectApplier;
 import de.cesr.crafty.institution.runtime.TargetObservation;
@@ -40,11 +41,12 @@ public class FuzzyConnector {
 	private final Map<String, List<CraftyElementRef>> cellPolicyEffects = new HashMap<>();
 	private final Map<String, SpatialScope> policyScopes = new HashMap<>();
 	private final Map<String, ActivationSchedule> institutionSchedules = new HashMap<>();
+	private final Map<String, Double> institutionStrengths = new HashMap<>();
 	private final InstitutionConfiguration configuration;
 	private final PolicyEffectApplier policyEffectApplier =
 			new PolicyEffectApplier(scope -> CellsLoader.hashCell.values());
 	private final TargetObserver targetObserver = new TargetObserver(scope -> CellsLoader.hashCell.values(),
-			new CraftyCellServiceValueProvider(), FuzzyExternalValues::value,
+			new CraftyCellServiceValueProvider(), new CraftyServiceDemandProvider(), FuzzyExternalValues::value,
 			new ObservationBaselines());
 	Map<String, Double> targetToValue = new HashMap<>();
 
@@ -57,6 +59,7 @@ public class FuzzyConnector {
 	private void initializeCommonConfiguration() {
 		for (InstitutionDefinition institution : configuration.institutions().values()) {
 			institutionSchedules.put(institution.name(), institution.schedule());
+			institutionStrengths.put(institution.name(), institution.strength());
 			institution.policies().values().forEach(policy -> {
 				String policyKey = institution.name() + "@" + policy.name();
 				policyListener.put(policyKey, 0.0);
@@ -145,9 +148,12 @@ public class FuzzyConnector {
 		}
 		LOGGER.info("==> " + instuteName + "@" + policyName + "@" + policyValue);
 		policyEffectApplier.apply(cellPolicyEffects.get(policyId), cell -> policyValue,
-				policyScopes.getOrDefault(policyId, new SpatialScope(SpatialScope.Type.ALL_CELLS, "")));
+				policyScopes.getOrDefault(policyId, new SpatialScope(SpatialScope.Type.ALL_CELLS, "")),
+				institutionStrengths.get(instuteName));
 		cellPolicyEffects.get(policyId).forEach(effect -> policyEffectsListner.put(
-				instuteName + "@" + policyName + "@" + effect.name(), effect.weight() * policyValue));
+				instuteName + "@" + policyName + "@" + effect.name(),
+				effect.weight() * policyValue * ConfigLoader.config.institutionPolicyMultiplier()
+						* institutionStrengths.get(instuteName)));
 	}
 
 	HashMap<String, ArrayList<Double>> prepModelOutput() {

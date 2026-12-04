@@ -30,6 +30,9 @@ public class Targets_Set {
 	}
 
 	public static void recordTargetsValues() {
+		if (getTargets().isEmpty()) {
+			return;
+		}
 		int completedYear = Timestep.getCurrentYear() - 1;
 		getTargets().values().forEach(target -> target.recordCraftyElementValues(completedYear));
 		writeTargetsCsvFiles();
@@ -40,6 +43,9 @@ public class Targets_Set {
 	}
 
 	public static void updateTargetsComparisonData() {
+		if (getTargets().isEmpty()) {
+			return;
+		}
 		getTargets().values().forEach(target -> {
 			target.setReferenceHistory(Map.of());
 			target.setGoalHistory(target.configuredGoal(ProjectLoader.getScenario()));

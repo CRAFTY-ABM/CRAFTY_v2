@@ -22,6 +22,7 @@ public final class PolicyViewModel {
 
 	private final PolicyDefinition definition;
 	private final SpatialScope scope;
+	private final double institutionStrength;
 	private final PolicyCostCounter costCounter = new PolicyCostCounter();
 	private final PolicyEffectApplier effectApplier = new PolicyEffectApplier(ignored -> CellsLoader.hashCell.values());
 	private final List<Double> decisionsHistory = new ArrayList<>();
@@ -33,8 +34,13 @@ public final class PolicyViewModel {
 	private double totalPolicyCost;
 
 	public PolicyViewModel(PolicyDefinition definition, SpatialScope scope) {
+		this(definition, scope, 1.0);
+	}
+
+	public PolicyViewModel(PolicyDefinition definition, SpatialScope scope, double institutionStrength) {
 		this.definition = Objects.requireNonNull(definition, "definition");
 		this.scope = Objects.requireNonNull(scope, "scope");
+		this.institutionStrength = institutionStrength;
 		this.effectsByType = effectsByType(definition.effects());
 	}
 
@@ -43,7 +49,8 @@ public final class PolicyViewModel {
 		costCounter.reset();
 		definition.effects().forEach(effect -> LOGGER.trace(effect.type() + " .. " + effect.name() + " = "
 				+ effect.weight()));
-		PolicyApplicationResult result = effectApplier.apply(definition.effects(), cell -> value, scope);
+		PolicyApplicationResult result = effectApplier.apply(definition.effects(), cell -> value, scope,
+				institutionStrength);
 		for (long i = 0; i < result.applicationCount(); i++) {
 			costCounter.recordApplication(1, getCost());
 		}
@@ -150,6 +157,7 @@ public final class PolicyViewModel {
 		return switch (type) {
 		case AFT -> "AFT";
 		case SERVICE -> "Service";
+		case SERVICE_GAP -> throw new IllegalArgumentException("ServiceGap is only valid for target observations");
 		case CAPITAL -> "Capital";
 		case EXTERNAL -> "External";
 		};

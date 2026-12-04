@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.ToDoubleFunction;
 
+import de.cesr.crafty.core.cli.ConfigLoader;
 import de.cesr.crafty.core.crafty.Cell;
 import de.cesr.crafty.institution.model.CraftyElementRef;
 import de.cesr.crafty.institution.model.EffectType;
@@ -25,28 +26,52 @@ public final class PolicyEffectApplier {
 		return apply(policy.effects(), ignored -> policyValue, scope);
 	}
 
+	public PolicyApplicationResult apply(PolicyDefinition policy, double policyValue, SpatialScope scope,
+			double institutionStrength) {
+		return apply(policy.effects(), ignored -> policyValue, scope, institutionStrength);
+	}
+
 	public PolicyApplicationResult apply(List<CraftyElementRef> effects, ToDoubleFunction<Cell> policyValueProvider,
 			SpatialScope scope) {
+		return apply(effects, policyValueProvider, scope, 1.0);
+	}
+
+	public PolicyApplicationResult apply(List<CraftyElementRef> effects, ToDoubleFunction<Cell> policyValueProvider,
+			SpatialScope scope, double institutionStrength) {
+		if (!Double.isFinite(institutionStrength) || institutionStrength < 0) {
+			throw new IllegalArgumentException("Institution strength must be finite and non-negative");
+		}
+		// Shared by all institutions and decision engines. Standalone use retains the default.
+		double multiplier = (ConfigLoader.config == null ? 1.0 : ConfigLoader.config.institutionPolicyMultiplier())
+				* institutionStrength;
+		if (!Double.isFinite(multiplier)) {
+			throw new IllegalArgumentException("Combined institution policy multiplier must be finite");
+		}
 		List<Cell> cells = new ArrayList<>(scopeResolver.resolve(scope));
 		Map<EffectType, Long> counts = new EnumMap<>(EffectType.class);
 		long applications = 0;
 		for (CraftyElementRef effect : effects) {
-			if (effect.type() == EffectType.EXTERNAL) {
+			if (effect.type() == EffectType.EXTERNAL || effect.type() == EffectType.SERVICE_GAP) {
 				throw new IllegalArgumentException(
-						"External policy effect '" + effect.name() + "' is not cell-level and cannot be applied");
+						"Policy effect '" + effect.name() + "' of type " + effect.type()
+								+ " is not cell-level and cannot be applied");
 			}
 			for (Cell cell : cells) {
 				double policyValue = policyValueProvider.applyAsDouble(cell);
 				if (!Double.isFinite(policyValue)) {
 					throw new IllegalArgumentException("Policy value must be finite");
 				}
-				double adjustment = policyValue * effect.weight();
+				double adjustment = policyValue * effect.weight() * multiplier;
+				if (!Double.isFinite(adjustment)) {
+					throw new IllegalArgumentException("Scaled policy adjustment must be finite");
+				}
 				if (adjustment == 0 || !appliesToCell(effect, cell)) {
 					continue;
 				}
 				switch (effect.type()) {
 				case AFT -> cell.getLandTax().merge(effect.name(), adjustment, Double::sum);
 				case SERVICE -> cell.getServicesTax().merge(effect.name(), adjustment, Double::sum);
+				case SERVICE_GAP -> throw new IllegalStateException("Service gap effect should have been rejected");
 				case CAPITAL -> cell.getCapitalsAdjusment().merge(capitalName(effect.name()),
 						adjustment * CAPITAL_PERCENT_SCALE, Double::sum);
 				case EXTERNAL -> throw new IllegalStateException("External effect should have been rejected");
@@ -60,8 +85,11 @@ public final class PolicyEffectApplier {
 
 	private static boolean appliesToCell(CraftyElementRef effect, Cell cell) {
 		return switch (effect.type()) {
-		case AFT -> cell.getOwner() != null && effect.name().equals(cell.getOwnerName());
+		// Competition looks up each candidate AFT's subsidy on the contested cell.
+		// Populate it throughout the scope, including cells with another owner or no owner.
+		case AFT -> true;
 		case SERVICE -> true;
+		case SERVICE_GAP -> false;
 		case CAPITAL -> cell.getOwner() != null && capitalAft(effect.name()).equals(cell.getOwnerName());
 		case EXTERNAL -> false;
 		};

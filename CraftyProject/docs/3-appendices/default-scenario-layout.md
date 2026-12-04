@@ -143,10 +143,7 @@ for example:
 - `Urban/`
 - `Water/`
 
-Each mask type usually has:
-- a default restriction matrix (applies unless overridden)
-- per-scenario mask layers
-- optionally year-specific restriction matrices
+Each mask type has a scenario directory or a `default` directory. Keep its mask layers and restriction matrices together in that directory. The scenario directory takes precedence over `default` when both exist.
 
 Example (Urban):
 ```text
@@ -167,8 +164,8 @@ Water_Restrictions_2020.csv              (optional custom name)
 ```
 
 **Rule of thumb**
-- name mask layers with both scenario and year
-- keep restriction matrices in the same folder as the mask type and outside of scenarios maks (parent dir where csv files masks)
+- name mask layers with a year; the scenario name is unnecessary in the filename
+- keep restriction matrices beside the selected scenario or default mask layers
 - if you override restrictions for some years, make the year explicit
 
 ---

@@ -38,7 +38,7 @@ public class MainHeadless {
 		runner.start();
 		runner.initialzeRun();
 		runner.run();
-////		CraftyDataUpscaler.main(args);
+//		CraftyDataUpscaler.main(args);
 //		SplitByRegions.main(args);
 	}
 

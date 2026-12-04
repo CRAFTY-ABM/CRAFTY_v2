@@ -32,17 +32,20 @@ import de.cesr.crafty.core.utils.file.CsvTools;
 import de.cesr.crafty.core.utils.general.DeterministicRandom;
 import de.cesr.crafty.core.utils.general.Utils;
 
-/** Applies metadata-approved land-use masks, priorities, and restrictions. */
+/** Applies configured land-use masks, priorities, and restrictions. */
 public class LandMaskUpdater extends AbstractUpdater {
 
 	private static final CustomLogger LOGGER = new CustomLogger(LandMaskUpdater.class);
 
 	public static ConcurrentHashMap<String, ConcurrentHashMap<String, Boolean>> restrictions = new ConcurrentHashMap<>();
 	public static ConcurrentHashMap<String, ConcurrentHashMap<String, Set<Cell>>> cellsMasked = new ConcurrentHashMap<>();
-	public static ConcurrentHashMap<String, ConcurrentHashMap<String, Cell>> cellsForecedToChange = new ConcurrentHashMap<>();
 	static ConcurrentHashMap<String, List<String>> forcedAllowedAftLabels = new ConcurrentHashMap<>();
 	private static final Set<String> warnedForcedMasks = ConcurrentHashMap.newKeySet();
 	private static final ConcurrentHashMap<String, Path> loadedRestrictionPaths = new ConcurrentHashMap<>();
+	private static final Map<String, Set<Cell>> activeMaskCells = new LinkedHashMap<>();
+	private static final Map<String, Path> loadedMaskPaths = new LinkedHashMap<>();
+	private static Map<String, TreeMap<Integer, Path>> indexedMaskPaths;
+	private static int lastMaskYear = Integer.MIN_VALUE;
 
 	private void initializeCellsMasked() {
 		cellsMasked.clear();
@@ -58,13 +61,15 @@ public class LandMaskUpdater extends AbstractUpdater {
 		initializeCellsMasked();
 		restrictions.clear();
 		forcedAllowedAftLabels.clear();
-		cellsForecedToChange.clear();
 		warnedForcedMasks.clear();
 		loadedRestrictionPaths.clear();
+		activeMaskCells.clear();
+		loadedMaskPaths.clear();
+		indexedMaskPaths = MaskLoader.mask_paths;
+		lastMaskYear = Integer.MIN_VALUE;
 
 		for (MaskMetadata metadata : MaskLoader.orderedMetadata()) {
 			String maskName = metadata.name();
-			cellsForecedToChange.put(maskName, new ConcurrentHashMap<>());
 			Path initial = MaskLoader.resolveRestrictionPath(maskName, Timestep.getStartYear());
 			if (initial != null) {
 				loadRestriction(maskName, initial);
@@ -154,20 +159,32 @@ public class LandMaskUpdater extends AbstractUpdater {
 		if (ordered.isEmpty()) {
 			return;
 		}
+		if (indexedMaskPaths != MaskLoader.mask_paths || year < lastMaskYear) {
+			activeMaskCells.clear();
+			loadedMaskPaths.clear();
+			indexedMaskPaths = MaskLoader.mask_paths;
+		}
+		lastMaskYear = year;
 
 		Map<Cell, MaskMetadata> winners = new LinkedHashMap<>();
 		for (MaskMetadata metadata : ordered) {
-			Path path = maskPath(metadata.name(), year);
-			if (path == null) {
-				LOGGER.info("No mask file available for " + metadata.name() + " at year " + year);
-				continue;
+			TreeMap<Integer, Path> paths = MaskLoader.mask_paths.get(metadata.name());
+			Map.Entry<Integer, Path> source = paths == null ? null : paths.floorEntry(year);
+			if (source != null && !source.getValue().equals(loadedMaskPaths.get(metadata.name()))) {
+				Set<Cell> imported = readActiveCells(source.getValue(), source.getKey());
+				if (imported != null) {
+					activeMaskCells.put(metadata.name(), imported);
+					loadedMaskPaths.put(metadata.name(), source.getValue());
+					LOGGER.info("Loaded mask " + metadata.name() + " file year " + source.getKey() + " for simulation year "
+							+ year + " from " + source.getValue() + " (" + imported.size() + " active cells)");
+				}
 			}
-			for (Cell cell : readActiveCells(path)) {
+			for (Cell cell : activeMaskCells.getOrDefault(metadata.name(), Set.of())) {
 				winners.putIfAbsent(cell, metadata);
 			}
 		}
 
-		Set<String> managedNames = new HashSet<>(MaskLoader.mask_metadata.keySet());
+		Set<String> managedNames = new HashSet<>(activeMaskCells.keySet());
 		for (Cell cell : CellsLoader.hashCell.values()) {
 			if (containsIgnoreCase(managedNames, cell.getMaskType())) {
 				cell.setMaskType(null);
@@ -198,35 +215,39 @@ public class LandMaskUpdater extends AbstractUpdater {
 		return latest == null ? null : latest.getValue();
 	}
 
-	private static Set<Cell> readActiveCells(Path path) {
+	private static Set<Cell> readActiveCells(Path path, int fileYear) {
 		Set<Cell> activeCells = new LinkedHashSet<>();
 		if (!Files.isRegularFile(path)) {
 			LOGGER.warn("Cannot find mask file: " + path);
-			return activeCells;
+			return null;
 		}
 		try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 			String headerLine = reader.readLine();
 			if (headerLine == null) {
 				LOGGER.warn("Empty mask file: " + path);
-				return activeCells;
+				return null;
 			}
 			String[] headers = CsvTools.parseCsvLine(headerLine);
 			int xIndex = -1;
 			int yIndex = -1;
 			List<Integer> yearIndexes = new ArrayList<>();
 			for (int i = 0; i < headers.length; i++) {
-				String header = headers[i] == null ? "" : headers[i].trim();
+				String header = headers[i] == null ? "" : headers[i].replace("\ufeff", "").trim();
 				if ("X".equalsIgnoreCase(header)) {
 					xIndex = i;
 				} else if ("Y".equalsIgnoreCase(header)) {
 					yIndex = i;
-				} else if (header.regionMatches(true, 0, "Year_", 0, 5)) {
+				} else if (header.equalsIgnoreCase("Year_" + fileYear) || header.equalsIgnoreCase("Year_")) {
 					yearIndexes.add(i);
 				}
 			}
 			if (xIndex < 0 || yIndex < 0) {
 				LOGGER.error("Mask CSV missing X or Y columns: " + path);
-				return activeCells;
+				return null;
+			}
+			if (yearIndexes.isEmpty()) {
+				LOGGER.warn("Mask CSV missing Year_" + fileYear + " column: " + path);
+				return null;
 			}
 			String line;
 			while ((line = reader.readLine()) != null) {
@@ -246,6 +267,7 @@ public class LandMaskUpdater extends AbstractUpdater {
 			}
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("Error reading mask file " + path + ": " + e.getMessage());
+			return null;
 		}
 		return activeCells;
 	}
@@ -271,15 +293,21 @@ public class LandMaskUpdater extends AbstractUpdater {
 	public static void cellOneMaskUpdater(String maskType, int year) {
 		MaskMetadata metadata = MaskLoader.metadata(maskType);
 		if (metadata == null) {
-			LOGGER.warn("Mask is absent from LandUseControl metadata and is ignored: " + maskType);
+			LOGGER.warn("Mask is absent from the configured or discovered masks and is ignored: " + maskType);
 			return;
 		}
 		Path path = maskPath(metadata.name(), year);
 		if (path == null) {
 			return;
 		}
+		TreeMap<Integer, Path> paths = MaskLoader.mask_paths.get(metadata.name());
+		Map.Entry<Integer, Path> source = paths.floorEntry(year);
+		Set<Cell> imported = readActiveCells(path, source.getKey());
+		if (imported == null) {
+			return;
+		}
 		cleanMaskType(metadata.name());
-		for (Cell cell : readActiveCells(path)) {
+		for (Cell cell : imported) {
 			MaskMetadata current = MaskLoader.metadata(cell.getMaskType());
 			if (current != null && MaskMetadata.PRIORITY_ORDER.compare(current, metadata) < 0) {
 				continue;
@@ -310,14 +338,22 @@ public class LandMaskUpdater extends AbstractUpdater {
 		if (allowedLabels.size() != 1) {
 			return; // resolved after regional utilities are available
 		}
-		Aft target = findAft(allowedLabels.get(0));
+		if (isAllowedOwner(cell, maskType)) {
+			return;
+		}
+		List<String> candidates = forcedTargetLabels(cell, maskType);
+		if (candidates.isEmpty()) {
+			warnNoForcedTarget(cell, maskType);
+			return;
+		}
+		Aft target = findAft(candidates.get(0));
 		if (target == null) {
 			if (warnedForcedMasks.add(maskType)) {
 				LOGGER.warn("Forced target AFT '" + allowedLabels.get(0) + "' is not loaded for mask " + maskType);
 			}
 			return;
 		}
-		applyForcedOwner(cell, maskType, target);
+		applyForcedOwner(cell, target);
 	}
 
 	/**
@@ -337,8 +373,11 @@ public class LandMaskUpdater extends AbstractUpdater {
 			if (labels == null || labels.size() <= 1) {
 				continue;
 			}
+			if (isAllowedOwner(cell, metadata.name())) {
+				continue;
+			}
 			Aft selected = selectForcedOwner(cell, metadata.name(), regionalRunner);
-			if (selected != null && applyForcedOwner(cell, metadata.name(), selected)) {
+			if (selected != null && applyForcedOwner(cell, selected)) {
 				changes++;
 			}
 		}
@@ -346,13 +385,18 @@ public class LandMaskUpdater extends AbstractUpdater {
 	}
 
 	static Aft selectForcedOwner(Cell cell, String maskType, RegionalModelRunner regionalRunner) {
-		List<String> labels = forcedAllowedAftLabels.get(maskType);
-		if (labels == null || labels.isEmpty()) {
+		if (isAllowedOwner(cell, maskType)) {
+			return null;
+		}
+		List<String> labels = forcedTargetLabels(cell, maskType);
+		if (labels.isEmpty()) {
+			warnNoForcedTarget(cell, maskType);
 			return null;
 		}
 		List<Aft> candidates = labels.stream().map(LandMaskUpdater::findAft)
 				.filter(aft -> aft != null && aft.isInteract()).toList();
 		if (candidates.isEmpty()) {
+			warnNoForcedTarget(cell, maskType);
 			return null;
 		}
 
@@ -369,22 +413,53 @@ public class LandMaskUpdater extends AbstractUpdater {
 				ConfigLoader.config.random_seed, Timestep.getCurrentYear(), cellId, maskId, 0);
 	}
 
+	/** A diagonal 1 means this owner may remain in the masked cell. */
+	private static boolean isAllowedOwner(Cell cell, String maskType) {
+		Aft owner = cell.getOwner();
+		ConcurrentHashMap<String, Boolean> matrix = restrictions.get(maskType);
+		return owner != null && matrix != null
+				&& Boolean.TRUE.equals(matrix.get(owner.getLabel() + "_" + owner.getLabel()));
+	}
+
+	/** Forced changes must follow the current owner's row and lead to an allowed owner. */
+	private static List<String> forcedTargetLabels(Cell cell, String maskType) {
+		List<String> labels = forcedAllowedAftLabels.get(maskType);
+		ConcurrentHashMap<String, Boolean> matrix = restrictions.get(maskType);
+		if (labels == null || matrix == null) {
+			return List.of();
+		}
+		Aft owner = cell.getOwner();
+		return labels.stream().filter(label -> Boolean.TRUE.equals(matrix.get(label + "_" + label))
+				&& (owner == null || Boolean.TRUE.equals(matrix.get(owner.getLabel() + "_" + label))))
+				.toList();
+	}
+
+	private static void warnNoForcedTarget(Cell cell, String maskType) {
+		Aft owner = cell.getOwner();
+		String ownerLabel = owner == null ? "Abandoned" : owner.getLabel();
+		if (warnedForcedMasks.add(maskType + ":" + ownerLabel)) {
+			LOGGER.warn("Forced mask " + maskType + " has no allowed target for owner " + ownerLabel
+					+ "; the cell keeps its current owner");
+		}
+	}
+
 	private static Aft findAft(String label) {
 		return AFTsLoader.getAftHash().values().stream().filter(aft -> label.equalsIgnoreCase(aft.getLabel())).findFirst()
 				.orElse(null);
 	}
 
-	private static boolean applyForcedOwner(Cell cell, String maskType, Aft target) {
+	private static boolean applyForcedOwner(Cell cell, Aft target) {
 		Aft oldOwner = cell.getOwner();
 		if (oldOwner == target || oldOwner != null && target.getLabel().equals(oldOwner.getLabel())) {
 			return false;
 		}
-		trackForcedChange(maskType, target, oldOwner, cell);
+		trackForcedChange(target, oldOwner);
 		cell.setOwner(target);
+		cell.setOwnerLifeCounter(0);
 		return true;
 	}
 
-	private static void trackForcedChange(String maskType, Aft target, Aft oldOwner, Cell cell) {
+	private static void trackForcedChange(Aft target, Aft oldOwner) {
 		Map<Integer, Map<String, Integer>> byYear = Tracker.sankeydata.get(target.getLabel());
 		if (byYear != null) {
 			Map<String, Integer> changes = byYear.get(Timestep.getCurrentYear());
@@ -392,8 +467,6 @@ public class LandMaskUpdater extends AbstractUpdater {
 				changes.merge(oldOwner == null ? "Abandoned" : oldOwner.getLabel(), 1, Integer::sum);
 			}
 		}
-		cellsForecedToChange.computeIfAbsent(maskType, ignored -> new ConcurrentHashMap<>())
-				.put(cell.getX() + "," + cell.getY(), cell);
 	}
 
 	private static boolean containsIgnoreCase(Set<String> values, String candidate) {

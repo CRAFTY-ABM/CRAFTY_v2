@@ -2,6 +2,7 @@ package de.cesr.crafty.gui.main;
 
 import java.net.URL;
 
+
 import de.cesr.crafty.gui.logging.GuiLogAppender;
 import de.cesr.crafty.gui.utils.graphical.CraftyLogoNode;
 import de.cesr.crafty.gui.utils.graphical.GuiActionGuard;

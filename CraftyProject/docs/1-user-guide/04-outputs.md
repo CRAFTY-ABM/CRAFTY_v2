@@ -83,6 +83,29 @@ These files are essential for reproducibility.
 
 ## 4) Aggregated time series (CSV)
 
+With `track_changes: true`, `generate_output_files: true`, and
+`generate_chart_plots_png: true`, the yearly chart export also writes
+`plots/supply_by_aft/<service>.PNG`. Each service chart shows annual production
+with one line per AFT, using the configured AFT colors. The legend lists AFTs by
+latest recorded year's production, highest first, with alphabetical ordering for ties.
+Values are global totals
+across regions in the same units and years as `SupplyTracker_<year>.csv`.
+The tracker retains these totals in memory during the run; plotting does not
+read the CSVs. AFTs with no production in a year have a zero value. AFTs whose
+production is zero in every recorded year are omitted from both the plot and
+legend for that service. Services with no producing AFTs have no chart. The
+`AggregateAFT` count is not a service and is not included in these charts.
+
+When `generate_output_files` and `generate_chart_plots_png` are enabled, the
+supply–demand and AFT composition charts in `plots/` are also refreshed every
+year, even with `track_changes: false`. Export happens immediately after the
+annual output snapshots, before regional simulation advances. Each PNG contains
+all years recorded so far and replaces the same file, rather than creating one
+image per year. Images are encoded to temporary files before replacement so a
+failed write does not truncate the previous image. The final export remains
+available. `ChartPlotUpdater` appears in step timing output so plotting overhead
+can be measured for the scenario.
+
 These are the core outputs most analyses start with.
 
 Typical content (depends on enabled modules):

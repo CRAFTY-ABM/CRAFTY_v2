@@ -41,7 +41,7 @@
 						<Tooltip text="Choose the service or AFT map display" />
 					</tooltip>
 				</Button>
-				<Separator orientation="VERTICAL" />
+				<Separator fx:id="institutionSeparator" orientation="VERTICAL" />
 				<CheckBox fx:id="institutionPauseEnabled" selected="true"
 					text="Pause for institution policies"
 					styleClass="runner-institution-toggle">
@@ -49,9 +49,9 @@
 						<Tooltip text="When disabled, the model runs continuously without applying institution policies." />
 					</tooltip>
 				</CheckBox>
-				<Label text="every" styleClass="runner-muted-label" />
+				<Label fx:id="pauseEveryLabel" text="every" styleClass="runner-muted-label" />
 				<ChoiceBox fx:id="pauseEveryYears" prefWidth="72.0" />
-				<Label text="years" styleClass="runner-muted-label" />
+				<Label fx:id="pauseYearsLabel" text="years" styleClass="runner-muted-label" />
 				<Region HBox.hgrow="ALWAYS" />
 				<Label text="Current year" styleClass="runner-muted-label" />
 				<Label fx:id="tickTxt" text="year" styleClass="runner-year-label" />
